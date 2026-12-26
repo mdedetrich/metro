@@ -41,6 +41,8 @@ internal class IrCallableMetadata(
   val newInstanceName: Name?,
   /** Companion-block providers don't require a source-container receiver. */
   val isCompanionBlockMember: Boolean,
+  /** SPIKE: the type alias recorded in FIR for the source callable's return type. */
+  val resourceAlias: String?,
   @Poko.Skip val function: IrSimpleFunction,
   @Poko.Skip val signatureFunction: IrSimpleFunction,
   /**
@@ -65,7 +67,12 @@ internal class IrCallableMetadata(
       annotations: MetroAnnotations<IrAnnotation>,
       isPropertyAccessor: Boolean,
       newInstanceName: Name,
+      resourceAlias: String?,
     ): IrCallableMetadata {
+      if (!resourceAlias.isNullOrEmpty()) {
+        System.err.println("METRO_SPIKE ir in-compilation ${sourceFunction.name} alias=$resourceAlias")
+      }
+
       val callableId =
         if (isPropertyAccessor) {
           sourceFunction.propertyIfAccessorCompat.expectAs<IrProperty>().callableId
@@ -79,6 +86,7 @@ internal class IrCallableMetadata(
         isPropertyAccessor = isPropertyAccessor,
         newInstanceName = newInstanceName,
         isCompanionBlockMember = sourceFunction.isCompanionBlockMember,
+        resourceAlias = resourceAlias,
         function = sourceFunction,
         signatureFunction = signatureFunction,
         functionTypeParameters = sourceFunction.typeParameters,
@@ -111,6 +119,7 @@ internal fun IrAnnotationContainer.irCallableMetadata(
       isPropertyAccessor = signatureFunction.isPropertyAccessor,
       newInstanceName = signatureFunction.name,
       isCompanionBlockMember = false,
+      resourceAlias = null,
       function = signatureFunction,
       signatureFunction = signatureFunction,
       functionTypeParameters = signatureFunction.typeParameters,
@@ -150,6 +159,10 @@ internal fun IrConstructorCall.toIrCallableMetadata(
   val annoEndOffset = constArgumentOfTypeAt<Int>(3)!!
   val newInstanceName = constArgumentOfTypeAt<String>(4)?.asName()
   val isCompanionBlockMember = constArgumentOfTypeAt<Boolean>(5) == true
+  val resourceAlias = constArgumentOfTypeAt<String>(6)
+  if (!resourceAlias.isNullOrEmpty()) {
+    System.err.println("METRO_SPIKE ir external $callableName alias=$resourceAlias")
+  }
   val sourceCallableName = propertyName.ifBlank { callableName }.asName()
   val callableId =
     CallableId(
@@ -229,6 +242,7 @@ internal fun IrConstructorCall.toIrCallableMetadata(
     isPropertyAccessor = propertyName.isNotBlank(),
     newInstanceName = newInstanceName,
     isCompanionBlockMember = isCompanionBlockMember,
+    resourceAlias = resourceAlias,
     function = function,
     signatureFunction = signatureFunction,
     // Binds mirrors already dropped the container's copies above. Provider signature carriers

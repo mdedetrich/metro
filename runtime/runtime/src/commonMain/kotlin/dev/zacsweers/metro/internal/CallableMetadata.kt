@@ -18,4 +18,6 @@ public annotation class CallableMetadata(
   val newInstanceName: String = "",
   // Companion-block providers have no source-container instance parameter.
   val isCompanionBlockMember: Boolean = false,
+  // SPIKE: the class ID of the type alias the source callable's declared return type uses, if any.
+  val resourceAlias: String = "",
 )

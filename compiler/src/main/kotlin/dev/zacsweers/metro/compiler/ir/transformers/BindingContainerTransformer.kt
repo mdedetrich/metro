@@ -7,6 +7,8 @@ import dev.zacsweers.metro.SingleIn
 import dev.zacsweers.metro.compiler.CompanionMode
 import dev.zacsweers.metro.compiler.MetroAnnotations
 import dev.zacsweers.metro.compiler.MetroIds
+import dev.zacsweers.metro.compiler.ir.constArgumentOfTypeAt
+import dev.zacsweers.metro.compiler.ir.getAnnotation
 import dev.zacsweers.metro.compiler.NameAllocator
 import dev.zacsweers.metro.compiler.Origins
 import dev.zacsweers.metro.compiler.compat.propertyIfAccessorCompat
@@ -584,6 +586,10 @@ internal class BindingContainerTransformer(
             isPropertyAccessor = reference.isPropertyAccessor,
             // Both signature carriers refer to the same generated helper.
             newInstanceName = bytecodeFunction.name,
+            resourceAlias =
+              factoryCls
+                .getAnnotation(MetroIds.FqNames.CallableMetadataClass)
+                ?.constArgumentOfTypeAt<String>(6),
           )
         } else if (backingField != null) {
           if (useCreatorSignatureCarrier) {
@@ -612,6 +618,7 @@ internal class BindingContainerTransformer(
               isPropertyAccessor = reference.isPropertyAccessor,
               newInstanceName = reference.name,
               isCompanionBlockMember = reference.isCompanionBlockMember,
+              resourceAlias = null,
               function = copiedSourceFunction,
               signatureFunction = signatureFunction,
               // Fields can't declare type parameters.

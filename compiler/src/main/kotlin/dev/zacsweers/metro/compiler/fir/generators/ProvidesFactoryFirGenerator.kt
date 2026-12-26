@@ -16,6 +16,12 @@ import dev.zacsweers.metro.compiler.fir.markAsDeprecatedHidden
 import dev.zacsweers.metro.compiler.fir.metroFirBuiltIns
 import dev.zacsweers.metro.compiler.fir.predicates
 import dev.zacsweers.metro.compiler.fir.replaceAnnotationsSafe
+import dev.zacsweers.metro.compiler.fir.resolveInOwner
+import dev.zacsweers.metro.compiler.fir.MetroFirTypeResolver
+import org.jetbrains.kotlin.fir.types.FirUserTypeRef
+import org.jetbrains.kotlin.fir.types.builder.buildUserTypeRef
+import org.jetbrains.kotlin.fir.types.impl.FirQualifierPartImpl
+import org.jetbrains.kotlin.fir.types.impl.FirTypeArgumentListImpl
 import dev.zacsweers.metro.compiler.mapNotNullToSet
 import dev.zacsweers.metro.compiler.memoize
 import dev.zacsweers.metro.compiler.providerFactoryClassId
@@ -49,6 +55,11 @@ import org.jetbrains.kotlin.fir.symbols.impl.FirPropertySymbol
 import org.jetbrains.kotlin.fir.symbols.impl.FirTypeParameterSymbol
 import org.jetbrains.kotlin.fir.toFirResolvedTypeRef
 import org.jetbrains.kotlin.fir.types.ConeClassLikeType
+import org.jetbrains.kotlin.fir.types.abbreviatedType
+import org.jetbrains.kotlin.fir.types.classId
+import org.jetbrains.kotlin.fir.symbols.SymbolInternals
+import org.jetbrains.kotlin.fir.symbols.impl.FirTypeAliasSymbol
+import org.jetbrains.kotlin.fir.resolve.providers.symbolProvider
 import org.jetbrains.kotlin.ir.UNDEFINED_OFFSET
 import org.jetbrains.kotlin.name.CallableId
 import org.jetbrains.kotlin.name.ClassId
@@ -150,6 +161,9 @@ internal class ProvidesFactoryFirGenerator(session: FirSession) :
       val sourceCallable =
         providerFactoryClassIdsToCallables.getValueIfComputed(classId) ?: return null
 
+      // SPIKE: resolve the declared return type while Kotlin's resolver for the owner is usable.
+      val resourceAlias = resolveReturnTypeAlias(sourceCallable, context)
+
       val classKind =
         if (sourceCallable.shouldGenerateObject) {
           ClassKind.OBJECT
@@ -171,7 +185,7 @@ internal class ProvidesFactoryFirGenerator(session: FirSession) :
           // Add the source callable info
           replaceAnnotationsSafe(
             session,
-            annotations + listOf(buildCallableMetadataAnnotation(sourceCallable)),
+            annotations + listOf(buildCallableMetadataAnnotation(sourceCallable, resourceAlias)),
           )
         }
         .symbol
@@ -243,7 +257,51 @@ internal class ProvidesFactoryFirGenerator(session: FirSession) :
     return ProviderCallable(owner, this, instanceReceiver, params, isCompanionBlockMember)
   }
 
-  private fun buildCallableMetadataAnnotation(sourceCallable: ProviderCallable): FirAnnotation {
+  /** SPIKE: returns the class ID of the type alias in the callable's declared return type. */
+  @OptIn(SymbolInternals::class)
+  private fun resolveReturnTypeAlias(
+    sourceCallable: ProviderCallable,
+    context: NestedClassGenerationContext,
+  ): ClassId? {
+    val resolver = with(session.compatContext) { context.typeResolverCompat() }
+    val returnTypeRef = sourceCallable.symbol.fir.returnTypeRef
+    val resolved = returnTypeRef.resolveInOwner(resolver)?.coneType
+    // Older Kotlin versions don't supply an owner resolver, so fall back to Metro's own.
+    val fallback =
+      if (resolved == null && returnTypeRef is FirUserTypeRef) {
+        // Only the head matters, and Metro's resolver can't resolve unresolved type arguments.
+        val head = buildUserTypeRef {
+          source = returnTypeRef.source
+          isMarkedNullable = returnTypeRef.isMarkedNullable
+          qualifier +=
+            returnTypeRef.qualifier.map {
+              FirQualifierPartImpl(it.source, it.name, FirTypeArgumentListImpl(it.source))
+            }
+        }
+        MetroFirTypeResolver.Factory(session).create(sourceCallable.owner)?.resolveType(head)
+      } else {
+        null
+      }
+    System.err.println(
+      "METRO_SPIKE fir ${sourceCallable.callableId} ref=${returnTypeRef::class.simpleName} " +
+        "resolver=${resolver != null} resolved=$resolved fallback=$fallback"
+    )
+    val type = resolved ?: fallback ?: return null
+    val abbreviation = type.abbreviatedType?.classId
+    if (abbreviation != null) {
+      return abbreviation
+    }
+
+    // Before expansion, the resolved type may still point at the alias itself.
+    val classId = type.classId ?: return null
+    val symbol = session.symbolProvider.getClassLikeSymbolByClassId(classId)
+    return classId.takeIf { symbol is FirTypeAliasSymbol }
+  }
+
+  private fun buildCallableMetadataAnnotation(
+    sourceCallable: ProviderCallable,
+    resourceAlias: ClassId?,
+  ): FirAnnotation {
     return buildAnnotation {
       val anno = session.metroFirBuiltIns.callableMetadataClassSymbol
 
@@ -316,6 +374,17 @@ internal class ProvidesFactoryFirGenerator(session: FirSession) :
             setType = true,
             prefix = null,
           )
+        if (resourceAlias != null) {
+          mapping["resourceAlias".asName()] =
+            buildLiteralExpression(
+              source = null,
+              kind = ConstantValueKind.String,
+              value = resourceAlias.asString(),
+              annotations = null,
+              setType = true,
+              prefix = null,
+            )
+        }
         if (sourceCallable.isCompanionBlockMember) {
           mapping["isCompanionBlockMember".asName()] =
             buildLiteralExpression(

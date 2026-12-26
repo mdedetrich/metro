@@ -41,6 +41,7 @@ internal class BindsMirrorCollector(private val isInterop: Boolean) {
         annotations = function.annotations,
         isPropertyAccessor = function.ir.isPropertyAccessor,
         newInstanceName = function.ir.name,
+        resourceAlias = null,
       )
     add(function, callableMetadata)
   }

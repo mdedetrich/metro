@@ -468,6 +468,8 @@ internal class ExternalBindingContainerLoader(
         isPropertyAccessor = entry.property_name.isNotEmpty(),
         newInstanceName = entry.new_instance_name.asName(),
         isCompanionBlockMember = entry.is_companion_block_member,
+        // SPIKE: a real implementation would add a proto field next to is_companion_block_member.
+        resourceAlias = null,
         function = sourceFunction,
         signatureFunction = mirrorFunction,
         functionTypeParameters =
