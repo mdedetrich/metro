@@ -10,6 +10,8 @@ plugins {
 @OptIn(ExperimentalMetroGradleApi::class)
 metro { enableSuspendProviders.set(true) }
 
+kotlin { compilerOptions { optIn.add("dev.zacsweers.metro.ExperimentalMetroCoroutinesApi") } }
+
 dependencies {
   implementation(libs.arrow.fx.coroutines)
   implementation(libs.coroutines)

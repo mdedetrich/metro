@@ -97,6 +97,12 @@ class BatchService(val database: Database, val ingest: IngestService)
 /** Only reachable through its own accessor, so nothing acquires it eagerly. */
 class ReportExporter(val objectStore: ObjectStoreClient)
 
+/** Opened before [ReportClient] so a failure while creating the client has something to roll back. */
+class ReportConnection
+
+/** Expensive and rarely used, so the graph only acquires it on first use. */
+class ReportClient(val connection: ReportConnection, val objectStore: ObjectStoreClient)
+
 /** Lives for one request and uses resources owned by the app graph. */
 class RequestSession(val database: Database, val metrics: MetricsRegistry)
 

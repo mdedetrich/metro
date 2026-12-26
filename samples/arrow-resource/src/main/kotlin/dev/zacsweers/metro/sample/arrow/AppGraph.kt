@@ -12,6 +12,8 @@ import dev.zacsweers.metro.DependencyGraph
 import dev.zacsweers.metro.Provides
 import dev.zacsweers.metro.Qualifier
 import dev.zacsweers.metro.SingleIn
+import dev.zacsweers.metro.SuspendLazy
+import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.createGraphFactory
 
 @Qualifier annotation class ReadWrite
@@ -48,6 +50,10 @@ interface AppGraph {
   suspend fun batchResource(): BatchService
 
   val requestGraphFactory: RequestGraph.Factory
+
+  val lazyResources: LazyResources
+
+  fun reportJob(): ReportJob
 
   @DependencyGraph.Factory
   fun interface Factory {
@@ -106,6 +112,9 @@ fun appGraph(
       acquisitions.parMap(concurrency = acquisition.concurrency) { it() }
     }
   }
+
+  // Registered last, so Arrow runs it first: lazy resources are released before eager ones.
+  onRelease { exitCase -> graph.lazyResources.close(exitCase) }
 
   graph
 }
@@ -208,6 +217,38 @@ interface WorkerBindings {
     objectStore: ObjectStoreClient,
   ): ReportExporter =
     scope.run { tracked("report-exporter", config, events) { ReportExporter(objectStore) }.bind() }
+}
+
+/** Never sees Arrow. The graph acquires the client the first time [run] needs it. */
+@Inject
+class ReportJob(private val client: SuspendLazy<ReportClient>) {
+  suspend fun run(events: EventLog): ReportClient {
+    val client = client.await()
+    events.record("report")
+    return client
+  }
+}
+
+@ContributesTo(AppScope::class)
+interface LazyBindings {
+  /**
+   * Only requested through `SuspendLazy`, so it's acquired on first use. Under the proposal this
+   * would be a plain `Resource<ReportClient>` provider and Metro would call [LazyResources] itself.
+   */
+  @Provides
+  @SingleIn(AppScope::class)
+  suspend fun reportClient(
+    lazyResources: LazyResources,
+    config: AppConfig,
+    events: EventLog,
+    objectStore: ObjectStoreClient,
+  ): ReportClient =
+    lazyResources.acquire(
+      resource {
+        val connection = tracked("report-connection", config, events) { ReportConnection() }.bind()
+        tracked("report-client", config, events) { ReportClient(connection, objectStore) }.bind()
+      }
+    )
 }
 
 @ContributesTo(AppScope::class)
