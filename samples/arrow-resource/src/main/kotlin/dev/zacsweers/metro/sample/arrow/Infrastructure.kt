@@ -18,6 +18,8 @@ class AppConfig(
   val failOnAcquire: String? = null,
   /** How long each resource takes to acquire. Tests use it to check that acquisitions overlap. */
   val acquireDelay: (name: String) -> Duration = { Duration.ZERO },
+  /** The names of resources whose release throws. Tests use it to check that the rest still run. */
+  val failOnRelease: Set<String> = emptySet(),
 )
 
 class EventLog {
@@ -61,6 +63,10 @@ fun <A> tracked(
   value
 }) { _, exitCase ->
   events.record("release $name (${exitCase.label()})")
+
+  if (name in config.failOnRelease) {
+    error("Failed to release $name")
+  }
 }
 
 private fun ExitCase.label(): String =
@@ -90,6 +96,9 @@ class BatchService(val database: Database, val ingest: IngestService)
 
 /** Only reachable through its own accessor, so nothing acquires it eagerly. */
 class ReportExporter(val objectStore: ObjectStoreClient)
+
+/** Lives for one request and uses resources owned by the app graph. */
+class RequestSession(val database: Database, val metrics: MetricsRegistry)
 
 class Server(
   val batch: BatchService,

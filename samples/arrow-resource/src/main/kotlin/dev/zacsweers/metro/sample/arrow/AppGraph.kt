@@ -47,6 +47,8 @@ interface AppGraph {
 
   suspend fun batchResource(): BatchService
 
+  val requestGraphFactory: RequestGraph.Factory
+
   @DependencyGraph.Factory
   fun interface Factory {
     fun create(

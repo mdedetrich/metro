@@ -158,6 +158,60 @@ class AppGraphResourceTest {
     assertSame(graph.objectStoreResource(), exporter.objectStore)
   }
 
+  /**
+   * A failing release doesn't stop the others. Arrow runs every finalizer and rethrows the failure
+   * once they're done. Graph lifecycle callbacks stop at the first close callback that fails.
+   */
+  @Test
+  fun releaseFailureStillReleasesEverything() = runTest {
+    val events = EventLog()
+
+    val failure =
+      assertFailsWith<IllegalStateException> {
+        resourceScope { appGraph(AppConfig(failOnRelease = setOf("batch")), events).bind() }
+      }
+
+    assertEquals("Failed to release batch", failure.message)
+    assertEquals(serverResources.toSet(), events.released.toSet())
+    assertEquals(events.acquired.reversed(), events.released)
+    assertDependentsReleasedFirst(events)
+  }
+
+  /** The first release that fails is thrown. Later release failures are attached as suppressed. */
+  @Test
+  fun laterReleaseFailuresAreSuppressed() = runTest {
+    val events = EventLog()
+    val config = AppConfig(failOnRelease = setOf("batch", "metrics"))
+
+    val failure =
+      assertFailsWith<IllegalStateException> { resourceScope { appGraph(config, events).bind() } }
+
+    // The server requests metrics after batch, so metrics is released first.
+    assertTrue(events.released.indexOf("metrics") < events.released.indexOf("batch"))
+    assertEquals("Failed to release metrics", failure.message)
+    assertEquals(listOf("Failed to release batch"), failure.suppressed.map { it.message })
+    assertEquals(serverResources.toSet(), events.released.toSet())
+  }
+
+  /** When the scope's body fails, that failure is thrown and release failures are suppressed. */
+  @Test
+  fun releaseFailureIsSuppressedByBodyFailure() = runTest {
+    val events = EventLog()
+
+    val failure =
+      assertFailsWith<IllegalStateException> {
+        resourceScope {
+          appGraph(AppConfig(failOnRelease = setOf("batch")), events).bind()
+          error("Request failed")
+        }
+      }
+
+    assertEquals("Request failed", failure.message)
+    assertEquals(listOf("Failed to release batch"), failure.suppressed.map { it.message })
+    assertEquals("Failure", events.exitCaseOf("batch"))
+    assertEquals(serverResources.toSet(), events.released.toSet())
+  }
+
   @Test
   fun parallelAcquisitionOverlapsIndependentResources() = runTest {
     val config = AppConfig(acquireDelay = { 100.milliseconds })
