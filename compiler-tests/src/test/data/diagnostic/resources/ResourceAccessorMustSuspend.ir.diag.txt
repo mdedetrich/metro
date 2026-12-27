@@ -1,0 +1,9 @@
+/ResourceAccessorMustSuspend.kt:18:7: error: [Metro/SuspendBindingFromNonSuspendAccessor] Connection bindings must be a suspend function or suspend () -> Connection because it depends on suspend bindings and requires a suspend context.
+
+Trace:
+    Connection is requested at
+        [AppGraph] AppGraph.connection // ❌ needs suspend support
+
+Either:
+  - Mark this accessor as `suspend fun` so it can await suspend dependencies, or
+  - Make the return type `suspend () -> Connection`.

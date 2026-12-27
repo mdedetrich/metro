@@ -308,7 +308,55 @@ private constructor(
           generateGraphExtensionFactoryCode(binding, contextualTypeKey, bindingKind)
         is GraphDependency ->
           generateGraphDependencyCode(binding, contextualTypeKey, accessType, bindingKind)
+        is Resource -> generateResourceCode(binding, contextualTypeKey, fieldInitKey, bindingKind)
       }
+    }
+
+  /**
+   * Acquires a resource binding. For a provider that returns Arrow's `Resource<T>`, that looks
+   * roughly like this:
+   * ```kotlin
+   * httpClient(config).invoke(scope)
+   * ```
+   *
+   * Invoking the resource with its scope is what Arrow's `bind()` does, so the scope registers the
+   * resource's release. The call suspends, so the binding is a suspend binding. The graph wraps it
+   * in its usual scoped suspend provider, which acquires the resource once on first request.
+   */
+  context(scope: IrBuilderWithScope)
+  private fun generateResourceCode(
+    binding: IrBinding.Resource,
+    contextualTypeKey: IrContextualTypeKey,
+    fieldInitKey: IrTypeKey?,
+    bindingKind: String,
+  ): IrExpression =
+    with(scope) {
+      val resource =
+        generateBindingCode(
+          binding.provided,
+          binding.provided.contextualTypeKey,
+          AccessType.INSTANCE,
+          fieldInitKey,
+        )
+      val scopeBinding = bindingGraph.requireBinding(binding.scopeKey.typeKey)
+      val resourceScope =
+        generateBindingCode(scopeBinding, binding.scopeKey, AccessType.INSTANCE, fieldInitKey)
+      val invoke =
+        irBuiltIns.suspendFunctionN(1).functions.single { it.name.asString() == "invoke" }
+
+      irInvoke(
+          callee = invoke.symbol,
+          dispatchReceiver = resource,
+          args = listOf(resourceScope),
+          typeHint = binding.typeKey.type,
+        )
+        .toTargetType(
+          actual = AccessType.INSTANCE,
+          contextualTypeKey = contextualTypeKey,
+          // Each provider call must acquire again. Scoping wraps this in a single-flight cache.
+          useInstanceFactory = false,
+          bindingKind = bindingKind,
+        )
     }
 
   context(scope: IrBuilderWithScope)

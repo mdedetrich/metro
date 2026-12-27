@@ -69,7 +69,7 @@ internal class BindingGraphGenerator(
   private val decisionCapture = if (reports != null) BindingDecisionCapture(node) else null
 
   private val ProviderFactory.isDynamic: Boolean
-    get() = this in node.dynamicTypeKeys[typeKey].orEmpty()
+    get() = this in node.dynamicTypeKeys[boundTypeKey()].orEmpty()
 
   private val BindsLikeCallable.isDynamic: Boolean
     get() = this in node.dynamicTypeKeys[typeKey].orEmpty()
@@ -280,7 +280,8 @@ internal class BindingGraphGenerator(
           continue
         }
 
-        val typeKey = providerFactory.typeKey
+        // A resource provider binds the value its resource produces.
+        val typeKey = providerFactory.boundTypeKey()
         val isDynamic = providerFactory.isDynamic
 
         // Skip non-dynamic bindings that have dynamic replacements
@@ -320,7 +321,7 @@ internal class BindingGraphGenerator(
         }
 
         // typeKey is already the transformed multibinding key
-        val targetTypeKey = providerFactory.typeKey
+        val targetTypeKey = typeKey
         val existingBinding = bindingLookup[targetTypeKey]
 
         if (isDynamic && existingBinding != null) {
@@ -329,6 +330,7 @@ internal class BindingGraphGenerator(
           val existingAreDynamic =
             when (existingBinding) {
               is Provided -> existingBinding.providerFactory.isDynamic
+              is IrBinding.Resource -> existingBinding.provided.providerFactory.isDynamic
               is Alias -> existingBinding.bindsCallable?.isDynamic == true
               is ConstructorInjected -> existingBinding.explicitBinding?.isDynamic == true
               else -> false
@@ -341,7 +343,8 @@ internal class BindingGraphGenerator(
         }
 
         // Generic factory views share an IR class and own bindings with different parameter types.
-        val binding = providerFactory.providedBinding
+        // A resource provider binds the value its resource produces instead of the resource.
+        val binding = providerFactory.resourceBindingOrNull() ?: providerFactory.providedBinding
 
         // Add the binding to the lookup (duplicates tracked as lists)
         putBinding(binding.typeKey, isLocallyDeclared = isLocallyDeclared, binding)
@@ -421,6 +424,7 @@ internal class BindingGraphGenerator(
           val existingAreDynamic =
             when (existingBinding) {
               is Provided -> existingBinding.providerFactory.isDynamic
+              is IrBinding.Resource -> existingBinding.provided.providerFactory.isDynamic
               is Alias -> existingBinding.bindsCallable?.isDynamic == true
               is ConstructorInjected -> existingBinding.explicitBinding?.isDynamic == true
               else -> false
@@ -899,7 +903,7 @@ internal class BindingGraphGenerator(
 
   private fun ProviderFactoryCandidate.priorityCandidate(): PriorityCandidate? {
     val providerFactory = factory as? ProviderFactory.Metro ?: return null
-    if (providerFactory.isDynamic || providerFactory.typeKey in node.dynamicTypeKeys) {
+    if (providerFactory.isDynamic || providerFactory.boundTypeKey() in node.dynamicTypeKeys) {
       return null
     }
 

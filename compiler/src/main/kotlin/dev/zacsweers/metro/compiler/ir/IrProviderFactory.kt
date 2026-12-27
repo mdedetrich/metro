@@ -68,6 +68,14 @@ internal sealed class ProviderFactory(override val compatContext: CompatContext)
   }
 
   /**
+   * Caches [resourceBindingOrNull][dev.zacsweers.metro.compiler.ir.graph.resourceBindingOrNull].
+   */
+  internal var resourceBindingCache: ResourceBindingCache? = null
+
+  /** Holds a computed resource binding, which is null for a provider that isn't a resource. */
+  internal class ResourceBindingCache(val binding: IrBinding.Resource?)
+
+  /**
    * The class that contains this provider function. For instance methods, this is the graph or
    * binding container. For static/object methods, this is the object.
    */
@@ -167,6 +175,10 @@ internal sealed class ProviderFactory(override val compatContext: CompatContext)
     /** Whether the source provider is a companion-block member. [function] can be a helper. */
     val isCompanionBlockMember: Boolean
       get() = callableMetadata.isCompanionBlockMember
+
+    /** The type alias in the source callable's declared return type, if FIR recorded one. */
+    val returnTypeAlias: String?
+      get() = callableMetadata.returnTypeAlias
 
     override val newInstanceName: Name
       get() =

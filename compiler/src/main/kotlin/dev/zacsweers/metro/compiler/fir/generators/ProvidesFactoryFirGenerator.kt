@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package dev.zacsweers.metro.compiler.fir.generators
 
+import dev.zacsweers.metro.compiler.MetroIds
 import dev.zacsweers.metro.compiler.asName
 import dev.zacsweers.metro.compiler.capitalizeUS
 import dev.zacsweers.metro.compiler.fir.Keys
+import dev.zacsweers.metro.compiler.fir.MetroFirTypeResolver
 import dev.zacsweers.metro.compiler.fir.MetroFirValueParameter
 import dev.zacsweers.metro.compiler.fir.classIds
 import dev.zacsweers.metro.compiler.fir.compatContext
@@ -16,6 +18,7 @@ import dev.zacsweers.metro.compiler.fir.markAsDeprecatedHidden
 import dev.zacsweers.metro.compiler.fir.metroFirBuiltIns
 import dev.zacsweers.metro.compiler.fir.predicates
 import dev.zacsweers.metro.compiler.fir.replaceAnnotationsSafe
+import dev.zacsweers.metro.compiler.fir.resolveInOwner
 import dev.zacsweers.metro.compiler.mapNotNullToSet
 import dev.zacsweers.metro.compiler.memoize
 import dev.zacsweers.metro.compiler.providerFactoryClassId
@@ -37,6 +40,8 @@ import org.jetbrains.kotlin.fir.plugin.createCompanionObject
 import org.jetbrains.kotlin.fir.plugin.createDefaultPrivateConstructor
 import org.jetbrains.kotlin.fir.plugin.createNestedClass
 import org.jetbrains.kotlin.fir.resolve.defaultType
+import org.jetbrains.kotlin.fir.resolve.providers.symbolProvider
+import org.jetbrains.kotlin.fir.symbols.SymbolInternals
 import org.jetbrains.kotlin.fir.symbols.impl.FirBackingFieldSymbol
 import org.jetbrains.kotlin.fir.symbols.impl.FirCallableSymbol
 import org.jetbrains.kotlin.fir.symbols.impl.FirClassLikeSymbol
@@ -46,9 +51,18 @@ import org.jetbrains.kotlin.fir.symbols.impl.FirFieldSymbol
 import org.jetbrains.kotlin.fir.symbols.impl.FirNamedFunctionSymbol
 import org.jetbrains.kotlin.fir.symbols.impl.FirPropertyAccessorSymbol
 import org.jetbrains.kotlin.fir.symbols.impl.FirPropertySymbol
+import org.jetbrains.kotlin.fir.symbols.impl.FirTypeAliasSymbol
 import org.jetbrains.kotlin.fir.symbols.impl.FirTypeParameterSymbol
 import org.jetbrains.kotlin.fir.toFirResolvedTypeRef
 import org.jetbrains.kotlin.fir.types.ConeClassLikeType
+import org.jetbrains.kotlin.fir.types.FirFunctionTypeRef
+import org.jetbrains.kotlin.fir.types.FirUserTypeRef
+import org.jetbrains.kotlin.fir.types.abbreviatedType
+import org.jetbrains.kotlin.fir.types.builder.buildUserTypeRef
+import org.jetbrains.kotlin.fir.types.classId
+import org.jetbrains.kotlin.fir.types.coneTypeOrNull
+import org.jetbrains.kotlin.fir.types.impl.FirQualifierPartImpl
+import org.jetbrains.kotlin.fir.types.impl.FirTypeArgumentListImpl
 import org.jetbrains.kotlin.ir.UNDEFINED_OFFSET
 import org.jetbrains.kotlin.name.CallableId
 import org.jetbrains.kotlin.name.ClassId
@@ -150,6 +164,10 @@ internal class ProvidesFactoryFirGenerator(session: FirSession) :
       val sourceCallable =
         providerFactoryClassIdsToCallables.getValueIfComputed(classId) ?: return null
 
+      // Resolve the declared return type while Kotlin's resolver for the owner is usable. IR has
+      // lost type aliases by the time it builds binding graphs, so resource bindings rely on this.
+      val returnTypeAlias = resolveReturnTypeAlias(sourceCallable, context)
+
       val classKind =
         if (sourceCallable.shouldGenerateObject) {
           ClassKind.OBJECT
@@ -171,7 +189,7 @@ internal class ProvidesFactoryFirGenerator(session: FirSession) :
           // Add the source callable info
           replaceAnnotationsSafe(
             session,
-            annotations + listOf(buildCallableMetadataAnnotation(sourceCallable)),
+            annotations + listOf(buildCallableMetadataAnnotation(sourceCallable, returnTypeAlias)),
           )
         }
         .symbol
@@ -243,7 +261,69 @@ internal class ProvidesFactoryFirGenerator(session: FirSession) :
     return ProviderCallable(owner, this, instanceReceiver, params, isCompanionBlockMember)
   }
 
-  private fun buildCallableMetadataAnnotation(sourceCallable: ProviderCallable): FirAnnotation {
+  /**
+   * Returns the class ID of the type alias in the callable's declared return type, if it's a
+   * possible resource type.
+   *
+   * The graph's own compilation decides which aliases are resource types, and the graph can be in
+   * another module. So this records every alias that expands to a `suspend Scope.() -> T` shape,
+   * whatever this module's `resourceTypes` are.
+   */
+  @OptIn(SymbolInternals::class)
+  private fun resolveReturnTypeAlias(
+    sourceCallable: ProviderCallable,
+    context: NestedClassGenerationContext,
+  ): ClassId? {
+    val resolver = with(session.compatContext) { context.typeResolverCompat() }
+    val returnTypeRef = sourceCallable.symbol.fir.returnTypeRef
+    val resolved = returnTypeRef.resolveInOwner(resolver)?.coneType
+    // Older Kotlin versions don't supply an owner resolver, so fall back to Metro's own.
+    val fallback =
+      if (resolved == null && returnTypeRef is FirUserTypeRef) {
+        // Only the head matters, and Metro's resolver can't resolve unresolved type arguments.
+        val head = buildUserTypeRef {
+          source = returnTypeRef.source
+          isMarkedNullable = returnTypeRef.isMarkedNullable
+          qualifier +=
+            returnTypeRef.qualifier.map {
+              FirQualifierPartImpl(it.source, it.name, FirTypeArgumentListImpl(it.source))
+            }
+        }
+        MetroFirTypeResolver.Factory(session).create(sourceCallable.owner)?.resolveType(head)
+      } else {
+        null
+      }
+    val type = resolved ?: fallback ?: return null
+    val abbreviation = type.abbreviatedType?.classId
+    if (abbreviation != null) {
+      return abbreviation.takeIf { type.classId == MetroIds.ClassIds.SuspendFunction1 }
+    }
+
+    // Before expansion, the resolved type may still point at the alias itself.
+    val classId = type.classId ?: return null
+    val symbol = session.symbolProvider.getClassLikeSymbolByClassId(classId) as? FirTypeAliasSymbol
+    return classId.takeIf { symbol?.expandsToSuspendFunction1() == true }
+  }
+
+  /**
+   * Whether this alias expands to a one-argument suspend function type, like `suspend S.() -> T`.
+   * An alias in this module may not be resolved yet, so this also reads its unresolved type.
+   */
+  @OptIn(SymbolInternals::class)
+  private fun FirTypeAliasSymbol.expandsToSuspendFunction1(): Boolean {
+    val expanded = fir.expandedTypeRef
+    if (expanded is FirFunctionTypeRef) {
+      val receiverCount = if (expanded.receiverTypeRef != null) 1 else 0
+      return expanded.isSuspend && receiverCount + expanded.parameters.size == 1
+    }
+
+    return expanded.coneTypeOrNull?.classId == MetroIds.ClassIds.SuspendFunction1
+  }
+
+  private fun buildCallableMetadataAnnotation(
+    sourceCallable: ProviderCallable,
+    returnTypeAlias: ClassId?,
+  ): FirAnnotation {
     return buildAnnotation {
       val anno = session.metroFirBuiltIns.callableMetadataClassSymbol
 
@@ -316,6 +396,17 @@ internal class ProvidesFactoryFirGenerator(session: FirSession) :
             setType = true,
             prefix = null,
           )
+        if (returnTypeAlias != null) {
+          mapping["returnTypeAlias".asName()] =
+            buildLiteralExpression(
+              source = null,
+              kind = ConstantValueKind.String,
+              value = returnTypeAlias.asString(),
+              annotations = null,
+              setType = true,
+              prefix = null,
+            )
+        }
         if (sourceCallable.isCompanionBlockMember) {
           mapping["isCompanionBlockMember".asName()] =
             buildLiteralExpression(

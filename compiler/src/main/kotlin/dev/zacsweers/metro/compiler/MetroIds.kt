@@ -96,6 +96,8 @@ internal object MetroIds {
     val Composable = MetroClassIds.composable
     val ExposeImplBinding = MetroClassIds.exposeImplBinding
     val HiddenFromObjC = ClassId(FqName("kotlin.native"), "HiddenFromObjC".asName())
+    /** The expanded class of a `suspend Scope.() -> T` resource type. */
+    val SuspendFunction1 = ClassId(FqName("kotlin.coroutines"), "SuspendFunction1".asName())
     val GraphFactoryInvokeFunctionMarkerClass =
       ClassId(FqNames.metroRuntimeInternalPackage, "GraphFactoryInvokeFunctionMarker".asName())
     val HasMemberInjections = MetroClassIds.hasMemberInjections

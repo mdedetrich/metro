@@ -189,6 +189,7 @@ abstract class MetroCompilerTest {
           ENABLE_PROVIDER_INLINING -> enableProviderInlining
           ENABLE_FUNCTION_PROVIDERS -> enableFunctionProviders
           ENABLE_SUSPEND_PROVIDERS -> enableSuspendProviders
+          RESOURCE_TYPES -> resourceTypes.asClassIdOption()
           ENABLE_DERIVED_BINDINGS -> enableDerivedBindings
           DESUGARED_PROVIDER_SEVERITY -> desugaredProviderSeverity
           ENABLE_KCLASS_TO_CLASS_INTEROP -> enableKClassToClassInterop

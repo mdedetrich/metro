@@ -257,6 +257,8 @@ internal class BindingPropertyCollector(
       is Multibinding,
       // Object classes cannot be scoped and are never stored in provider fields
       is ObjectClass,
+      // Resource bindings acquire their resource directly in a suspend provider.
+      is Resource,
       is GraphExtensionFactory -> false
 
       // Assisted inject factories do not implement Provider

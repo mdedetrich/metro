@@ -1110,6 +1110,18 @@ public enum class MetroOption(public val raw: RawMetroOption<*>) {
       allowMultipleOccurrences = false,
     ),
   ),
+  RESOURCE_TYPES(
+    RawMetroOption(
+      name = "resource-types",
+      defaultValue = emptySet(),
+      valueDescription = "Resource type aliases",
+      description =
+        "Type aliases of the form `suspend Scope.() -> T` that mark a `@Provides` declaration as a resource binding of `T`.",
+      required = false,
+      allowMultipleOccurrences = false,
+      valueMapper = { it.splitToSequence(':').mapToSet { ClassId.fromString(it, false) } },
+    ),
+  ),
   ENABLE_DERIVED_BINDINGS(
     RawMetroOption.boolean(
       name = "enable-derived-bindings",
@@ -1457,6 +1469,7 @@ public class MetroOptions(
     MetroOption.ENABLE_FUNCTION_PROVIDERS.raw.defaultValue.expectAs(),
   public val enableSuspendProviders: Boolean =
     MetroOption.ENABLE_SUSPEND_PROVIDERS.raw.defaultValue.expectAs(),
+  public val resourceTypes: Set<ClassId> = MetroOption.RESOURCE_TYPES.raw.defaultValue.expectAs(),
   public val enableDerivedBindings: Boolean =
     MetroOption.ENABLE_DERIVED_BINDINGS.raw.defaultValue.expectAs(),
   public val desugaredProviderSeverity: DiagnosticSeverity =
@@ -1886,6 +1899,7 @@ public class MetroOptions(
     public var enableProviderInlining: Boolean = base.enableProviderInlining
     public var enableFunctionProviders: Boolean = base.enableFunctionProviders
     public var enableSuspendProviders: Boolean = base.enableSuspendProviders
+    public var resourceTypes: MutableSet<ClassId> = base.resourceTypes.toMutableSet()
     public var enableDerivedBindings: Boolean = base.enableDerivedBindings
     public var desugaredProviderSeverity: DiagnosticSeverity = base.desugaredProviderSeverity
     public var enableKClassToClassInterop: Boolean = base.enableKClassToClassInterop
@@ -2271,6 +2285,7 @@ public class MetroOptions(
         MetroOption.ENABLE_PROVIDER_INLINING -> enableProviderInlining = value.expectAs()
         MetroOption.ENABLE_FUNCTION_PROVIDERS -> enableFunctionProviders = value.expectAs()
         MetroOption.ENABLE_SUSPEND_PROVIDERS -> enableSuspendProviders = value.expectAs()
+        MetroOption.RESOURCE_TYPES -> resourceTypes.addAll(value.expectAs<Set<ClassId>>())
         MetroOption.ENABLE_DERIVED_BINDINGS -> enableDerivedBindings = value.expectAs()
         MetroOption.DESUGARED_PROVIDER_SEVERITY ->
           desugaredProviderSeverity = value.diagnosticSeverity()
@@ -2377,6 +2392,7 @@ public class MetroOptions(
         enableProviderInlining = enableProviderInlining,
         enableFunctionProviders = enableFunctionProviders,
         enableSuspendProviders = enableSuspendProviders,
+        resourceTypes = resourceTypes.toSet(),
         enableDerivedBindings = enableDerivedBindings,
         desugaredProviderSeverity =
           if (enableFunctionProviders) {

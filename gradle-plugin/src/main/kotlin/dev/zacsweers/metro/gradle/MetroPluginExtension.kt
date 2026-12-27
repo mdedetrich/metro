@@ -484,6 +484,16 @@ constructor(
     objects.booleanProperty("metro.enableSuspendProviders", false)
 
   /**
+   * Type aliases that mark a `@Provides` declaration as a resource binding. Each alias must expand
+   * to `suspend Scope.() -> T`, like Arrow's `arrow/fx/coroutines/Resource`. A provider that
+   * returns one binds `T`, and the graph acquires it with its `Scope` binding on first request.
+   *
+   * Use class ID strings, like `arrow/fx/coroutines/Resource`. Requires [enableSuspendProviders].
+   */
+  @ExperimentalMetroGradleApi
+  public val resourceTypes: SetProperty<String> = objects.setProperty(String::class.java)
+
+  /**
    * Enables experimental derived bindings. These allow type parameters on `@Provides` and `@Binds`
    * functions. Metro resolves them for each requested key.
    *

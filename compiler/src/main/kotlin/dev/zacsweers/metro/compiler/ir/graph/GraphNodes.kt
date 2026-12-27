@@ -1429,10 +1429,11 @@ internal class GraphNodes(
 
           val isDynamicContainer = container.ir in dynamicBindingContainers
           for ([_, factory] in container.providerFactories) {
+            // A resource provider binds its resource's value type, so it's keyed by that.
+            val typeKey = factory.boundTypeKey()
             if (factory.annotations.isGraphPrivate) {
-              graphPrivateKeys += factory.typeKey
+              graphPrivateKeys += typeKey
             }
-            val typeKey = factory.typeKey
             // Dynamic containers should override non-dynamic ones with the same typeKey
             val existingIsDynamic = typeKey in dynamicTypeKeys
             if (isDynamicContainer) {

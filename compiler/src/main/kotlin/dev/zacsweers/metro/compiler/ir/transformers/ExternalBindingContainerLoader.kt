@@ -468,6 +468,7 @@ internal class ExternalBindingContainerLoader(
         isPropertyAccessor = entry.property_name.isNotEmpty(),
         newInstanceName = entry.new_instance_name.asName(),
         isCompanionBlockMember = entry.is_companion_block_member,
+        returnTypeAlias = entry.return_type_alias.ifEmpty { null },
         function = sourceFunction,
         signatureFunction = mirrorFunction,
         functionTypeParameters =

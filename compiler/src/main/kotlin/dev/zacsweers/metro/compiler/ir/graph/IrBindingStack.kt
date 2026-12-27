@@ -609,6 +609,19 @@ internal fun bindingStackEntryForDependency(
     is AssistedFactory -> {
       Entry.injectedAt(contextKey, callingBinding.function, displayTypeKey = targetKey)
     }
+    is IrBinding.Resource -> {
+      // The scope is a dependency of the resource itself, so it has no provider parameter.
+      val provided = callingBinding.provided
+      val isScope = contextKey == callingBinding.scopeKey
+      Entry.injectedAt(
+        contextKey,
+        provided.providerFactory.function,
+        if (isScope) null else provided.parameterFor(contextKey),
+        displayTypeKey = targetKey,
+        isSignatureFunction = false,
+        diagnosticNotes = provided.diagnosticNotes,
+      )
+    }
     is MembersInjected -> {
       // Try to find the specific member (property/function) that requires this dependency
       val param = callingBinding.parameterFor(targetKey)
