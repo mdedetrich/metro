@@ -190,6 +190,7 @@ abstract class MetroCompilerTest {
           ENABLE_FUNCTION_PROVIDERS -> enableFunctionProviders
           ENABLE_SUSPEND_PROVIDERS -> enableSuspendProviders
           RESOURCE_TYPES -> resourceTypes.asClassIdOption()
+          RESOURCE_ACQUISITION_CONCURRENCY -> resourceAcquisitionConcurrency
           RESOURCE_ADAPTERS ->
             resourceAdapters.entries
               .joinToString(":") { [alias, adapter] -> "${alias.asString()}=${adapter.asString()}" }

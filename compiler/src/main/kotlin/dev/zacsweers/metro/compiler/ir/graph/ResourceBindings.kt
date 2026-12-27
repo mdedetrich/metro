@@ -45,6 +45,13 @@ internal var IrClass.resourceBindingKeys: List<IrTypeKey>? by irAttribute(copyBy
 internal var IrClass.lazyResourceBindingKeys: List<IrTypeKey>? by irAttribute(copyByDefault = false)
 
 /**
+ * For concurrent acquisition, the eager resources that each eager resource waits for. Null when the
+ * graph acquires its resources sequentially. Validation sets this.
+ */
+internal var IrClass.resourceAcquisitionWaits: Map<IrTypeKey, Set<IrTypeKey>>? by
+  irAttribute(copyByDefault = false)
+
+/**
  * Returns the resource binding for this provider, or null if it isn't one.
  *
  * FIR records the return type's alias because IR has already expanded it. The alias must expand to
@@ -193,12 +200,114 @@ internal fun validateResourceBindings(
     }
   }
 
-  if (isValid) {
-    val [lazy, eager] = resources.partition { it.isLazy }
-    node.metroGraphOrFail.resourceBindingKeys = eager.map { it.typeKey }
-    node.metroGraphOrFail.lazyResourceBindingKeys = lazy.map { it.typeKey }
+  if (!isValid) {
+    return false
   }
-  return isValid
+
+  val [lazy, eager] = resources.partition { it.isLazy }
+  val graphClass = node.metroGraphOrFail
+  graphClass.lazyResourceBindingKeys = lazy.map { it.typeKey }
+  // Both acquisition modes order each resource after the resources it waits for.
+  val waits = resourceAcquisitionWaits(eager, bindingGraph)
+  val order = orderForAcquisition(eager, waits) ?: return false
+  graphClass.resourceBindingKeys = order
+
+  val acquiresConcurrently = context.options.resourceAcquisitionConcurrency > 1 && eager.size > 1
+  if (acquiresConcurrently) {
+    graphClass.resourceAcquisitionWaits = waits
+  }
+
+  return true
+}
+
+/**
+ * Finds the eager resources that each of [eager] reaches through its provider's dependencies. A
+ * resource has to be acquired after them, because its provider can read them while it acquires.
+ *
+ * The walk stops at a resource, because that resource waits for its own dependencies. It follows
+ * deferred requests too, since a provider can invoke them while it acquires.
+ */
+private fun resourceAcquisitionWaits(
+  eager: List<IrBinding.Resource>,
+  bindingGraph: IrBindingGraph,
+): Map<IrTypeKey, Set<IrTypeKey>> {
+  val eagerKeys = eager.mapTo(mutableSetOf()) { it.typeKey }
+  return eager.associate { resource ->
+    val waits = mutableSetOf<IrTypeKey>()
+    val visited = mutableSetOf(resource.typeKey)
+    val pending = ArrayDeque(resource.provided.dependencies.map { it.typeKey })
+    while (pending.isNotEmpty()) {
+      val key = pending.removeFirst()
+      if (!visited.add(key)) {
+        continue
+      }
+
+      val binding = bindingGraph.findBinding(key) ?: continue
+      if (binding is IrBinding.Resource) {
+        if (key in eagerKeys) {
+          waits += key
+        }
+        continue
+      }
+      binding.dependencies.mapTo(pending) { it.typeKey }
+    }
+    resource.typeKey to waits
+  }
+}
+
+/**
+ * Orders [eager] so each resource comes after the ones it waits for, keeping dependency order
+ * otherwise. Returns null after reporting an error if resources wait for each other in a cycle.
+ * Sequential acquisition would read a resource before acquiring it, and concurrent acquisition
+ * would deadlock.
+ *
+ * Metro can't tell whether a provider reads a deferred request while it acquires or only keeps it,
+ * so it reports every such cycle.
+ */
+context(context: IrMetroContext)
+private fun orderForAcquisition(
+  eager: List<IrBinding.Resource>,
+  waits: Map<IrTypeKey, Set<IrTypeKey>>,
+): List<IrTypeKey>? {
+  val order = mutableListOf<IrTypeKey>()
+  val visiting = mutableSetOf<IrTypeKey>()
+  val done = mutableSetOf<IrTypeKey>()
+  val bindings = eager.associateBy { it.typeKey }
+
+  fun visit(key: IrTypeKey): Boolean {
+    if (key in done) {
+      return true
+    }
+
+    if (!visiting.add(key)) {
+      context.reportCompat(
+        bindings.getValue(key).reportableDeclaration,
+        context.metroDiagnostics.METRO_ERROR,
+        "Resource binding ${key.renderForDiagnostic(short = false)} waits for itself through " +
+          "other resources, so the graph can't acquire it. A resource provider waits for every " +
+          "resource it depends on, including through `Provider<T>` and `Lazy<T>`, because it " +
+          "can read them while it acquires.",
+      )
+      return false
+    }
+
+    for (wait in waits.getValue(key)) {
+      if (!visit(wait)) {
+        return false
+      }
+    }
+    visiting -= key
+    done += key
+    order += key
+    return true
+  }
+
+  for (resource in eager) {
+    if (!visit(resource.typeKey)) {
+      return null
+    }
+  }
+  return order
 }
 
 /**

@@ -106,6 +106,7 @@
     "enableSuspendProviders": true,
     "resourceTypes": [],
     "resourceAdapters": {},
+    "resourceAcquisitionConcurrency": 1,
     "enableDerivedBindings": false,
     "desugaredProviderSeverity": "WARN",
     "enableKClassToClassInterop": false,

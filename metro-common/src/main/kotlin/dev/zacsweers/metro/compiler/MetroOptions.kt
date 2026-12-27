@@ -1143,6 +1143,18 @@ public enum class MetroOption(public val raw: RawMetroOption<*>) {
       },
     ),
   ),
+  RESOURCE_ACQUISITION_CONCURRENCY(
+    RawMetroOption(
+      name = "resource-acquisition-concurrency",
+      defaultValue = 1,
+      valueDescription = "<count>",
+      description =
+        "How many eager resource bindings a graph acquires at once. 1 acquires them sequentially.",
+      required = false,
+      allowMultipleOccurrences = false,
+      valueMapper = { it.toInt() },
+    ),
+  ),
   ENABLE_DERIVED_BINDINGS(
     RawMetroOption.boolean(
       name = "enable-derived-bindings",
@@ -1493,6 +1505,8 @@ public class MetroOptions(
   public val resourceTypes: Set<ClassId> = MetroOption.RESOURCE_TYPES.raw.defaultValue.expectAs(),
   public val resourceAdapters: Map<ClassId, ClassId> =
     MetroOption.RESOURCE_ADAPTERS.raw.defaultValue.expectAs(),
+  public val resourceAcquisitionConcurrency: Int =
+    MetroOption.RESOURCE_ACQUISITION_CONCURRENCY.raw.defaultValue.expectAs(),
   public val enableDerivedBindings: Boolean =
     MetroOption.ENABLE_DERIVED_BINDINGS.raw.defaultValue.expectAs(),
   public val desugaredProviderSeverity: DiagnosticSeverity =
@@ -1924,6 +1938,7 @@ public class MetroOptions(
     public var enableSuspendProviders: Boolean = base.enableSuspendProviders
     public var resourceTypes: MutableSet<ClassId> = base.resourceTypes.toMutableSet()
     public var resourceAdapters: MutableMap<ClassId, ClassId> = base.resourceAdapters.toMutableMap()
+    public var resourceAcquisitionConcurrency: Int = base.resourceAcquisitionConcurrency
     public var enableDerivedBindings: Boolean = base.enableDerivedBindings
     public var desugaredProviderSeverity: DiagnosticSeverity = base.desugaredProviderSeverity
     public var enableKClassToClassInterop: Boolean = base.enableKClassToClassInterop
@@ -2312,6 +2327,8 @@ public class MetroOptions(
         MetroOption.RESOURCE_TYPES -> resourceTypes.addAll(value.expectAs<Set<ClassId>>())
         MetroOption.RESOURCE_ADAPTERS ->
           resourceAdapters.putAll(value.expectAs<Map<ClassId, ClassId>>())
+        MetroOption.RESOURCE_ACQUISITION_CONCURRENCY ->
+          resourceAcquisitionConcurrency = value.expectAs()
         MetroOption.ENABLE_DERIVED_BINDINGS -> enableDerivedBindings = value.expectAs()
         MetroOption.DESUGARED_PROVIDER_SEVERITY ->
           desugaredProviderSeverity = value.diagnosticSeverity()
@@ -2420,6 +2437,7 @@ public class MetroOptions(
         enableSuspendProviders = enableSuspendProviders,
         resourceTypes = resourceTypes.toSet(),
         resourceAdapters = resourceAdapters.toMap(),
+        resourceAcquisitionConcurrency = resourceAcquisitionConcurrency,
         enableDerivedBindings = enableDerivedBindings,
         desugaredProviderSeverity =
           if (enableFunctionProviders) {

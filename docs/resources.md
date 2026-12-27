@@ -58,6 +58,22 @@ If acquiring a resource fails, creation fails with that error. The scope still h
 
 Reading a resource binding after creation returns the acquired instance and doesn't suspend. A resource provider can still depend on suspend bindings, because acquisition runs in a suspend context. `@OnGraphInit` callbacks run after every resource is acquired.
 
+## Concurrent acquisition
+
+By default, a graph acquires its eager resources one at a time in dependency order. Set `resourceAcquisitionConcurrency` above 1 to acquire resources with no dependency path between them at the same time:
+
+```kotlin
+metro {
+  resourceAcquisitionConcurrency.set(4)
+}
+```
+
+Each resource still waits for the resources its provider reaches through its dependencies, including through `Provider<T>` and `Lazy<T>`. At most that many acquisitions run at once. A waiting acquisition doesn't count toward the limit, so the limit can't deadlock.
+
+A failure fails creation and cancels the acquisitions that are still running. The scope already holds the releases of everything acquired so far. The resource scope must accept concurrent use, which Arrow's `ResourceScope` does. The order between unrelated resources isn't deterministic, so sequential acquisition stays the default.
+
+Two resources that wait for each other, for example through a `Provider<T>` that one of them reads while it acquires, are a compile error in both modes. Sequential acquisition would read a resource before acquiring it, and concurrent acquisition would deadlock. Metro can't tell whether a provider reads such a request while it acquires or only keeps it, so it reports every cycle of waits.
+
 ## Lazy resources
 
 A resource binding that's only requested through `SuspendLazy<T>` or `suspend () -> T` is acquired on first use instead of during creation. The graph still owns it, and the consumer never sees the resource type.
@@ -94,6 +110,7 @@ The graph keeps a registry of the lazy resources it acquired. It registers the r
 - A graph with resource bindings must be created through a factory function that suspends.
 - The graph needs a binding for the resource's scope type, such as `ResourceScope`. Passing it to the factory with `@Provides` is the usual way.
 - A resource binding can't contribute to a multibinding.
+- Eager resources can't wait for each other in a cycle, including through `Provider<T>` and `Lazy<T>`.
 - A lazy resource's type alias needs an object in `resourceAdapters` that implements `ResourceAdapter` for the resource's scope type.
 
 ## Graph extensions

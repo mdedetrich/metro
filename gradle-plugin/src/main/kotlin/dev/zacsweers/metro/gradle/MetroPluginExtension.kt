@@ -506,6 +506,17 @@ constructor(
     objects.mapProperty(String::class.java, String::class.java)
 
   /**
+   * How many eager resource bindings a graph acquires at once. Resources with no dependency path
+   * between them can then be acquired concurrently, and each waits for the resources it depends on.
+   * The resource scope must accept concurrent use, which Arrow's `ResourceScope` does.
+   *
+   * Defaults to 1, which acquires resources sequentially in dependency order.
+   */
+  @ExperimentalMetroGradleApi
+  public val resourceAcquisitionConcurrency: Property<Int> =
+    objects.intProperty("metro.resourceAcquisitionConcurrency", 1)
+
+  /**
    * Enables experimental derived bindings. These allow type parameters on `@Provides` and `@Binds`
    * functions. Metro resolves them for each requested key.
    *

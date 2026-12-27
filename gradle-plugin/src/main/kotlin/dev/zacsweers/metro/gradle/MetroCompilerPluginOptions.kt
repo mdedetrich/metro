@@ -160,6 +160,12 @@ internal fun Project.metroCompilerPluginOptions(
     addCustomOption(MetroOption.RESOURCE_TYPES, extension.resourceTypes)
     add(
       metroOption(
+        MetroOption.RESOURCE_ACQUISITION_CONCURRENCY,
+        extension.resourceAcquisitionConcurrency,
+      ),
+    )
+    add(
+      metroOption(
         MetroOption.RESOURCE_ADAPTERS,
         extension.resourceAdapters.map { map ->
           map.entries.joinToString(":") { "${it.key}=${it.value}" }

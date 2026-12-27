@@ -520,6 +520,7 @@ class MetroArtifactsTest {
                 "enableSuspendProviders": false,
                 "resourceTypes": [],
                 "resourceAdapters": {},
+                "resourceAcquisitionConcurrency": 1,
                 "enableDerivedBindings": false,
                 "desugaredProviderSeverity": "WARN",
                 "enableKClassToClassInterop": false,

@@ -440,6 +440,24 @@ internal class Symbols(
     lazyResourceRegistry?.requireSimpleFunction("registerWith")
   }
 
+  val resourceAcquisitions: IrClassSymbol? by irLazy {
+    builtinsFinder.findClass(
+      ClassId(FqNames.metroRuntimeInternalPackage, "ResourceAcquisitions".asName()),
+    )
+  }
+
+  val resourceAcquisitionsAdd: IrSimpleFunctionSymbol? by irLazy {
+    resourceAcquisitions?.requireSimpleFunction("add")
+  }
+
+  val resourceAcquisitionsDependsOn: IrSimpleFunctionSymbol? by irLazy {
+    resourceAcquisitions?.requireSimpleFunction("dependsOn")
+  }
+
+  val resourceAcquisitionsRun: IrSimpleFunctionSymbol? by irLazy {
+    resourceAcquisitions?.requireSimpleFunction("run")
+  }
+
   private val metroDelegateFactory: IrClassSymbol by irLazy {
     builtinsFinder.findClass(
       ClassId(FqNames.metroRuntimeInternalPackage, "DelegateFactory".asName()),

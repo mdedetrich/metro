@@ -6,6 +6,7 @@ import dev.zacsweers.metro.compiler.MetroClassIds
 import dev.zacsweers.metro.compiler.Origins
 import dev.zacsweers.metro.compiler.graph.GraphLifecyclePhase
 import dev.zacsweers.metro.compiler.ir.IrMetroContext
+import dev.zacsweers.metro.compiler.ir.IrTypeKey
 import dev.zacsweers.metro.compiler.ir.allSupertypesSequence
 import dev.zacsweers.metro.compiler.ir.buildBlockBody
 import dev.zacsweers.metro.compiler.ir.builtinsFinderCompat
@@ -38,6 +39,7 @@ import org.jetbrains.kotlin.ir.builders.irGet
 import org.jetbrains.kotlin.ir.builders.irGetField
 import org.jetbrains.kotlin.ir.builders.irGetObject
 import org.jetbrains.kotlin.ir.builders.irIfThen
+import org.jetbrains.kotlin.ir.builders.irInt
 import org.jetbrains.kotlin.ir.builders.irTemporary
 import org.jetbrains.kotlin.ir.builders.irTry
 import org.jetbrains.kotlin.ir.builders.parent
@@ -328,6 +330,15 @@ internal class IrGraphLifecycleGenerator(
    * Invoking the resource with its scope is what Arrow's `bind()` does, so the scope registers the
    * resource's release. A failure propagates out of creation, and the scope releases what was
    * already acquired.
+   *
+   * With concurrent acquisition, each of those statements runs in its own coroutine instead:
+   * ```kotlin
+   * val acquisitions = ResourceAcquisitions(concurrency)
+   * acquisitions.add { /* acquire HttpConfig's resource */ }
+   * acquisitions.add { /* acquire HttpClient */ }
+   * acquisitions.dependsOn(0)
+   * acquisitions.run()
+   * ```
    */
   private fun IrBlockBodyBuilder.acquireResources(receiver: IrValueParameter) {
     if (resourceKeys.isEmpty()) {
@@ -335,46 +346,95 @@ internal class IrGraphLifecycleGenerator(
     }
 
     val generator = expressionGeneratorFactory.create(receiver)
-    for (key in resourceKeys) {
-      val binding = bindingGraph.requireBinding(key) as IrBinding.Resource
-      val valueType = key.type
-
-      // The provider can read resources that come earlier in the order. Their slots are filled.
-      val resource =
-        generator.generateBindingCode(
-          binding.provided,
-          binding.provided.contextualTypeKey,
-          BindingExpressionGenerator.AccessType.INSTANCE,
-        )
-      val scopeBinding = bindingGraph.requireBinding(binding.scopeKey.typeKey)
-      val scope =
-        generator.generateBindingCode(
-          scopeBinding,
-          binding.scopeKey,
-          BindingExpressionGenerator.AccessType.INSTANCE,
-        )
-      val invoke =
-        irBuiltIns.suspendFunctionN(1).functions.single { it.name.asString() == "invoke" }
-      val acquired =
-        irInvoke(
-          callee = invoke.symbol,
-          dispatchReceiver = resource,
-          args = listOf(scope),
-          typeHint = valueType,
-        )
-
-      val slot =
-        generator.generateBindingCode(
-          binding,
-          binding.contextualTypeKey,
-          BindingExpressionGenerator.AccessType.PROVIDER,
-        )
-      +irInvoke(
-        callee = metroSymbols.resourceSlotSet,
-        dispatchReceiver = irAs(slot, metroSymbols.resourceSlot.typeWith(valueType)),
-        args = listOf(acquired),
-      )
+    val waits = graphClass.resourceAcquisitionWaits
+    if (waits == null) {
+      for (key in resourceKeys) {
+        +acquireResource(generator, key)
+      }
+      return
     }
+
+    val acquisitionsClass = checkNotNull(metroSymbols.resourceAcquisitions)
+    val acquisitions =
+      irTemporary(
+        irCallConstructor(acquisitionsClass.constructors.single(), emptyList()).apply {
+          arguments[0] = irInt(options.resourceAcquisitionConcurrency)
+        },
+        "acquisitions",
+      )
+    val indices = resourceKeys.withIndex().associate { it.value to it.index }
+    for (key in resourceKeys) {
+      val acquire =
+        irLambda(
+          parent,
+          receiverParameter = null,
+          emptyList(),
+          irBuiltIns.unitType,
+          suspend = true,
+        ) {
+          +acquireResource(generator, key)
+        }
+      +irInvoke(
+        callee = checkNotNull(metroSymbols.resourceAcquisitionsAdd),
+        dispatchReceiver = irGet(acquisitions),
+        args = listOf(acquire),
+      )
+      for (wait in waits.getValue(key)) {
+        +irInvoke(
+          callee = checkNotNull(metroSymbols.resourceAcquisitionsDependsOn),
+          dispatchReceiver = irGet(acquisitions),
+          args = listOf(irInt(indices.getValue(wait))),
+        )
+      }
+    }
+    +irInvoke(
+      callee = checkNotNull(metroSymbols.resourceAcquisitionsRun),
+      dispatchReceiver = irGet(acquisitions),
+    )
+  }
+
+  /** Acquires the resource for [key] with its scope and stores the value in its slot. */
+  private fun IrBuilderWithScope.acquireResource(
+    generator: GraphExpressionGenerator,
+    key: IrTypeKey,
+  ): IrExpression {
+    val binding = bindingGraph.requireBinding(key) as IrBinding.Resource
+    val valueType = key.type
+
+    // The provider can read resources it waits for. Their slots are filled.
+    val resource =
+      generator.generateBindingCode(
+        binding.provided,
+        binding.provided.contextualTypeKey,
+        BindingExpressionGenerator.AccessType.INSTANCE,
+      )
+    val scopeBinding = bindingGraph.requireBinding(binding.scopeKey.typeKey)
+    val scope =
+      generator.generateBindingCode(
+        scopeBinding,
+        binding.scopeKey,
+        BindingExpressionGenerator.AccessType.INSTANCE,
+      )
+    val invoke = irBuiltIns.suspendFunctionN(1).functions.single { it.name.asString() == "invoke" }
+    val acquired =
+      irInvoke(
+        callee = invoke.symbol,
+        dispatchReceiver = resource,
+        args = listOf(scope),
+        typeHint = valueType,
+      )
+
+    val slot =
+      generator.generateBindingCode(
+        binding,
+        binding.contextualTypeKey,
+        BindingExpressionGenerator.AccessType.PROVIDER,
+      )
+    return irInvoke(
+      callee = metroSymbols.resourceSlotSet,
+      dispatchReceiver = irAs(slot, metroSymbols.resourceSlot.typeWith(valueType)),
+      args = listOf(acquired),
+    )
   }
 
   /**

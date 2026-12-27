@@ -159,6 +159,8 @@ object MetroDirectives : SimpleDirectivesContainer() {
     valueDirective("Class IDs of resource type aliases, like `test/Resource`.") {
       ClassId.fromString(it, false)
     }
+  val RESOURCE_ACQUISITION_CONCURRENCY by
+    valueDirective("How many eager resource bindings a graph acquires at once.") { it.toInt() }
   val RESOURCE_ADAPTERS by
     valueDirective(
       "Resource type alias and adapter object class IDs, like `Resource=FakeAdapter`.",

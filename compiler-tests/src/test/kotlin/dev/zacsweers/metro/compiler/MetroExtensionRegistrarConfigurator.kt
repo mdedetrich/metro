@@ -264,6 +264,9 @@ class MetroExtensionRegistrarConfigurator(
 
       resourceTypes.addAll(module.directives[MetroDirectives.RESOURCE_TYPES])
       resourceAdapters.putAll(module.directives[MetroDirectives.RESOURCE_ADAPTERS])
+      module.directives.singleOrZeroValue(MetroDirectives.RESOURCE_ACQUISITION_CONCURRENCY)?.let {
+        resourceAcquisitionConcurrency = it
+      }
 
       if (MetroDirectives.ENABLE_DERIVED_BINDINGS in module.directives) {
         enableDerivedBindings = true
