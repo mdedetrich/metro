@@ -263,6 +263,7 @@ class MetroExtensionRegistrarConfigurator(
       }
 
       resourceTypes.addAll(module.directives[MetroDirectives.RESOURCE_TYPES])
+      resourceAdapters.putAll(module.directives[MetroDirectives.RESOURCE_ADAPTERS])
 
       if (MetroDirectives.ENABLE_DERIVED_BINDINGS in module.directives) {
         enableDerivedBindings = true

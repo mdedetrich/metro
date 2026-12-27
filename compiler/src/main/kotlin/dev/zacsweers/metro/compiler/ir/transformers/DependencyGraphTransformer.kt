@@ -732,6 +732,7 @@ internal class DependencyGraphTransformer(
           bindingGraph,
           sealResult.sortedKeys,
           sealResult.reachableKeys,
+          prepared.childValidationResults,
         )
     if (!hasValidResources) {
       unit.hasErrors = true

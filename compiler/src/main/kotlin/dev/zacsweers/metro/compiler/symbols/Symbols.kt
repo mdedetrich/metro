@@ -417,6 +417,29 @@ internal class Symbols(
     resourceSlot.requireSimpleFunction("set")
   }
 
+  // Lazily acquired resources live in runtime-coroutines, so these are null without it.
+  val resourceAdapter: IrClassSymbol? by irLazy {
+    builtinsFinder.findClass(ClassId(FqNames.metroRuntimePackage, "ResourceAdapter".asName()))
+  }
+
+  val lazyResource: IrClassSymbol? by irLazy {
+    builtinsFinder.findClass(ClassId(FqNames.metroRuntimeInternalPackage, "LazyResource".asName()))
+  }
+
+  val lazyResourceAttach: IrSimpleFunctionSymbol? by irLazy {
+    lazyResource?.requireSimpleFunction("attach")
+  }
+
+  val lazyResourceRegistry: IrClassSymbol? by irLazy {
+    builtinsFinder.findClass(
+      ClassId(FqNames.metroRuntimeInternalPackage, "LazyResourceRegistry".asName()),
+    )
+  }
+
+  val lazyResourceRegistryRegisterWith: IrSimpleFunctionSymbol? by irLazy {
+    lazyResourceRegistry?.requireSimpleFunction("registerWith")
+  }
+
   private val metroDelegateFactory: IrClassSymbol by irLazy {
     builtinsFinder.findClass(
       ClassId(FqNames.metroRuntimeInternalPackage, "DelegateFactory".asName()),

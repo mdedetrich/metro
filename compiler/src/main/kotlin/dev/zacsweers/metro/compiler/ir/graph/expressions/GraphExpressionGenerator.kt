@@ -65,6 +65,7 @@ import org.jetbrains.kotlin.ir.types.defaultType
 import org.jetbrains.kotlin.ir.types.typeOrFail
 import org.jetbrains.kotlin.ir.types.typeWith
 import org.jetbrains.kotlin.ir.util.allParameters
+import org.jetbrains.kotlin.ir.util.constructors
 import org.jetbrains.kotlin.ir.util.defaultType
 import org.jetbrains.kotlin.ir.util.functions
 import org.jetbrains.kotlin.ir.util.hasAnnotation
@@ -325,16 +326,47 @@ private constructor(
   ): IrExpression =
     with(scope) {
       val initializesField = fieldInitKey == binding.typeKey
-      if (!initializesField || accessType != AccessType.PROVIDER) {
+      val expectedAccess =
+        if (binding.isLazy) {
+          AccessType.SUSPEND_PROVIDER
+        } else {
+          AccessType.PROVIDER
+        }
+      if (!initializesField || accessType != expectedAccess) {
         reportCompilerBug("Resource binding ${binding.typeKey} was read without its field.")
       }
 
       val valueType = binding.typeKey.type
+      val name = irString(binding.typeKey.renderForDiagnostic(short = true))
+      if (binding.isLazy) {
+        // The provider runs on first use, inside the registry's acquisition.
+        val resourceType = binding.provided.typeKey.type
+        val provider =
+          wrapInSuspendProviderFunction(resourceType) {
+            generateBindingCode(
+              binding.provided,
+              binding.provided.contextualTypeKey,
+              AccessType.INSTANCE,
+            )
+          }
+        val lazyResource = checkNotNull(metroSymbols.lazyResource)
+        val scopeType = binding.scopeKey.typeKey.type
+        return@with irCallConstructor(
+            lazyResource.constructors.single(),
+            listOf(scopeType, valueType),
+          )
+          .apply {
+            type = lazyResource.typeWith(scopeType, valueType)
+            arguments[0] = name
+            arguments[1] = provider
+          }
+      }
+
       irInvoke(
         callee = metroSymbols.resourceSlotConstructor,
         typeHint = metroSymbols.resourceSlot.typeWith(valueType),
         typeArgs = listOf(valueType),
-        args = listOf(irString(binding.typeKey.renderForDiagnostic(short = true))),
+        args = listOf(name),
       )
     }
 

@@ -494,6 +494,18 @@ constructor(
   public val resourceTypes: SetProperty<String> = objects.setProperty(String::class.java)
 
   /**
+   * Maps each resource type alias in [resourceTypes] to the `ResourceAdapter` object that acquires
+   * its lazily requested resource bindings. A resource binding that's only requested through
+   * `SuspendLazy<T>` or `suspend () -> T` is acquired on first use, and its alias needs an adapter.
+   *
+   * Use class ID strings for both, like `arrow/fx/coroutines/Resource` to
+   * `com/example/ArrowResources`.
+   */
+  @ExperimentalMetroGradleApi
+  public val resourceAdapters: MapProperty<String, String> =
+    objects.mapProperty(String::class.java, String::class.java)
+
+  /**
    * Enables experimental derived bindings. These allow type parameters on `@Provides` and `@Binds`
    * functions. Metro resolves them for each requested key.
    *

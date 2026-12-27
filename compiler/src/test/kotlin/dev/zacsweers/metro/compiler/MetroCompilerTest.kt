@@ -190,6 +190,10 @@ abstract class MetroCompilerTest {
           ENABLE_FUNCTION_PROVIDERS -> enableFunctionProviders
           ENABLE_SUSPEND_PROVIDERS -> enableSuspendProviders
           RESOURCE_TYPES -> resourceTypes.asClassIdOption()
+          RESOURCE_ADAPTERS ->
+            resourceAdapters.entries
+              .joinToString(":") { [alias, adapter] -> "${alias.asString()}=${adapter.asString()}" }
+              .ifEmpty { null }
           ENABLE_DERIVED_BINDINGS -> enableDerivedBindings
           DESUGARED_PROVIDER_SEVERITY -> desugaredProviderSeverity
           ENABLE_KCLASS_TO_CLASS_INTEROP -> enableKClassToClassInterop

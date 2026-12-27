@@ -3,13 +3,16 @@
 package dev.zacsweers.metro.compiler.ir.graph
 
 import dev.zacsweers.metro.compiler.MetroIds
+import dev.zacsweers.metro.compiler.graph.WrappedType
 import dev.zacsweers.metro.compiler.ir.IrContextualTypeKey
 import dev.zacsweers.metro.compiler.ir.IrMetroContext
 import dev.zacsweers.metro.compiler.ir.IrTypeKey
 import dev.zacsweers.metro.compiler.ir.ProviderFactory
+import dev.zacsweers.metro.compiler.ir.builtinsFinderCompat
 import dev.zacsweers.metro.compiler.ir.renderForDiagnostic
 import dev.zacsweers.metro.compiler.ir.reportCompat
 import dev.zacsweers.metro.compiler.ir.sourceGraphIfMetroGraph
+import dev.zacsweers.metro.compiler.ir.transformers.ValidationResult
 import org.jetbrains.kotlin.fir.backend.FirMetadataSource
 import org.jetbrains.kotlin.fir.types.abbreviatedType
 import org.jetbrains.kotlin.fir.types.classId
@@ -21,6 +24,10 @@ import org.jetbrains.kotlin.ir.irAttribute
 import org.jetbrains.kotlin.ir.types.IrSimpleType
 import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.typeOrNull
+import org.jetbrains.kotlin.ir.types.typeWith
+import org.jetbrains.kotlin.ir.util.defaultType
+import org.jetbrains.kotlin.ir.util.isObject
+import org.jetbrains.kotlin.ir.util.isSubtypeOf
 import org.jetbrains.kotlin.ir.util.isSuspendFunction
 import org.jetbrains.kotlin.name.ClassId
 
@@ -30,6 +37,12 @@ import org.jetbrains.kotlin.name.ClassId
  * whether they have to call `metroInit()`.
  */
 internal var IrClass.resourceBindingKeys: List<IrTypeKey>? by irAttribute(copyByDefault = false)
+
+/**
+ * The lazily acquired resource bindings this graph owns. It attaches each one to a registry for its
+ * alias during creation. Validation sets this.
+ */
+internal var IrClass.lazyResourceBindingKeys: List<IrTypeKey>? by irAttribute(copyByDefault = false)
 
 /**
  * Returns the resource binding for this provider, or null if it isn't one.
@@ -92,6 +105,7 @@ private fun ProviderFactory.computeResourceBinding(): IrBinding.Resource? {
     provided = providedBinding,
     contextualTypeKey = IrContextualTypeKey(IrTypeKey(shape.second, typeKey.qualifier)),
     scopeKey = IrContextualTypeKey(IrTypeKey(shape.first)),
+    alias = aliasId,
   )
 }
 
@@ -116,8 +130,9 @@ private fun IrType.resourceShapeOrNull(): Pair<IrType, IrType>? {
  * false after reporting an error.
  *
  * A resource binding must be scoped, because the graph holds one acquired instance for its whole
- * lifetime. The graph acquires its resources before its creator returns, so the creator must
- * suspend.
+ * lifetime. The graph acquires its eager resources before its creator returns, and it sets up its
+ * lazy ones then too, so the creator must suspend. This also decides which resources are lazy. A
+ * lazy resource needs a configured adapter.
  */
 context(context: IrMetroContext)
 internal fun validateResourceBindings(
@@ -125,6 +140,7 @@ internal fun validateResourceBindings(
   bindingGraph: IrBindingGraph,
   sortedKeys: List<IrTypeKey>,
   reachableKeys: Set<IrTypeKey>,
+  children: List<ValidationResult>,
 ): Boolean {
   val resources =
     sortedKeys
@@ -170,10 +186,144 @@ internal fun validateResourceBindings(
     return false
   }
 
+  classifyLazyResources(resources, bindingGraph, reachableKeys, children)
+  for (resource in resources) {
+    if (resource.isLazy && !hasLazyResourceSupport(resource)) {
+      isValid = false
+    }
+  }
+
   if (isValid) {
-    node.metroGraphOrFail.resourceBindingKeys = resources.map { it.typeKey }
+    val [lazy, eager] = resources.partition { it.isLazy }
+    node.metroGraphOrFail.resourceBindingKeys = eager.map { it.typeKey }
+    node.metroGraphOrFail.lazyResourceBindingKeys = lazy.map { it.typeKey }
   }
   return isValid
+}
+
+/**
+ * Marks each resource that's only requested as `SuspendLazy<T>` or `suspend () -> T` as lazy. Any
+ * other request needs the value once the graph exists, so it keeps the resource eager.
+ *
+ * The requests are this graph's roots, the dependencies of every reachable binding, and the same
+ * requests in descendant graphs that inherit the resource. Child graphs are validated before their
+ * parent, so their requests are already known.
+ */
+private fun classifyLazyResources(
+  resources: List<IrBinding.Resource>,
+  bindingGraph: IrBindingGraph,
+  reachableKeys: Set<IrTypeKey>,
+  children: List<ValidationResult>,
+) {
+  val resourceKeys = resources.mapTo(mutableSetOf()) { it.typeKey }
+  val requestedKeys = mutableSetOf<IrTypeKey>()
+  val eagerKeys = mutableSetOf<IrTypeKey>()
+
+  fun record(request: IrContextualTypeKey) {
+    val key = request.typeKey
+    if (key !in resourceKeys) {
+      return
+    }
+
+    requestedKeys += key
+    if (!request.defersSuspendAcquisition()) {
+      eagerKeys += key
+    }
+  }
+
+  bindingGraph.requests(reachableKeys).forEach(::record)
+  descendantRequests(children, resourceKeys).forEach(::record)
+
+  for (resource in resources) {
+    val isRequested = resource.typeKey in requestedKeys
+    val isNeededEagerly = resource.typeKey in eagerKeys
+    resource.isLazy = isRequested && !isNeededEagerly
+  }
+}
+
+/** The requests of [graph]'s roots and of the dependencies of its [reachableKeys]. */
+private fun IrBindingGraph.requests(reachableKeys: Set<IrTypeKey>): Sequence<IrContextualTypeKey> =
+  rootContextKeys() + reachableKeys.asSequence().flatMap { findBinding(it)?.dependencies.orEmpty() }
+
+/**
+ * Requests for [keys] in [children] and their descendants. A graph that declares its own binding
+ * for a key shadows the parent's, so its requests and its descendants' don't count for that key.
+ */
+private fun descendantRequests(
+  children: List<ValidationResult>,
+  keys: Set<IrTypeKey>,
+): Sequence<IrContextualTypeKey> =
+  children.asSequence().flatMap { child ->
+    val inheritedKeys = keys - child.node.directlyProvidedKeys
+    if (inheritedKeys.isEmpty()) {
+      emptySequence()
+    } else {
+      val ownRequests =
+        child.bindingGraph.requests(child.sealResult.reachableKeys).filter {
+          it.typeKey in inheritedKeys
+        }
+      ownRequests + descendantRequests(child.childValidationResults, inheritedKeys)
+    }
+  }
+
+/** True for a `SuspendLazy<T>` or `suspend () -> T` request of the value itself. */
+private fun IrContextualTypeKey.defersSuspendAcquisition(): Boolean {
+  val innerType =
+    when (val wrapped = wrappedType) {
+      is WrappedType.SuspendLazy -> wrapped.innerType
+      is WrappedType.SuspendProvider -> wrapped.innerType
+      else -> return false
+    }
+  return innerType is WrappedType.Canonical
+}
+
+/** Reports an error unless the runtime and a configured adapter can acquire [resource] lazily. */
+context(context: IrMetroContext)
+private fun hasLazyResourceSupport(resource: IrBinding.Resource): Boolean {
+  val resourceName = resource.typeKey.renderForDiagnostic(short = false)
+  val aliasName = resource.alias.asFqNameString()
+  val resourceAdapter = context.metroSymbols.resourceAdapter
+  if (context.metroSymbols.lazyResource == null || resourceAdapter == null) {
+    context.reportCompat(
+      resource.reportableDeclaration,
+      context.metroDiagnostics.METRO_ERROR,
+      "Resource binding $resourceName is only requested lazily, which needs Metro's " +
+        "runtime-coroutines artifact.",
+    )
+    return false
+  }
+
+  val adapterId = context.options.resourceAdapters[resource.alias]
+  if (adapterId == null) {
+    context.reportCompat(
+      resource.reportableDeclaration,
+      context.metroDiagnostics.METRO_ERROR,
+      "Resource binding $resourceName is only requested through `SuspendLazy` or a suspend " +
+        "provider, so the graph acquires it on first use. That needs a `ResourceAdapter` for " +
+        "$aliasName. Configure one with the `resourceAdapters` option.",
+    )
+    return false
+  }
+
+  // The registry passes the graph's scope to the adapter, so it must accept that scope type.
+  val adapter = context.builtinsFinderCompat().findClass(adapterId)?.owner
+  val scopeType = resource.scopeKey.typeKey.type
+  val expectedType = resourceAdapter.typeWith(scopeType)
+  val isObject = adapter?.isObject == true
+  val isAdapterForScope =
+    adapter?.defaultType?.isSubtypeOf(expectedType, context.irTypeSystemContext) == true
+  val isValidAdapter = isObject && isAdapterForScope
+  if (!isValidAdapter) {
+    context.reportCompat(
+      resource.reportableDeclaration,
+      context.metroDiagnostics.METRO_ERROR,
+      "Resource adapter ${adapterId.asFqNameString()} for $aliasName must be an object that " +
+        "implements `ResourceAdapter<${resource.scopeKey.typeKey.renderForDiagnostic(short = false)}>`.",
+    )
+    return false
+  }
+
+  return true
 }
 
 /** The function that creates this graph. Dynamic graphs implement the factory they replace. */

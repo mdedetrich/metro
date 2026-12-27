@@ -486,9 +486,15 @@ internal sealed interface IrBinding : BaseBinding<IrType, IrTypeKey, IrContextua
    * alias such as Arrow's `Resource<T>`. The alias expands to `suspend Scope.() -> T`, and this
    * binding provides `T`.
    *
-   * The graph acquires every resource binding during creation, in dependency order, by invoking the
-   * provider's value with the graph's [scopeKey] binding. It stores each result in a
+   * The graph acquires an eager resource binding during creation, in dependency order, by invoking
+   * the provider's value with the graph's [scopeKey] binding. It stores each result in a
    * `ResourceSlot`, so requests for `T` read it without suspending.
+   *
+   * A resource binding is lazy when every request for it is `SuspendLazy<T>` or `suspend () -> T`.
+   * The graph acquires a lazy one on first use through the adapter configured for [alias], and its
+   * field holds a `LazyResource`. Validation decides this once the graph is sealed, so [isLazy] is
+   * false until then. Graphs that share a provider can decide differently, so each graph gets its
+   * own copy through [copyForGraph].
    *
    * [provided] is the provider's own binding, keyed by the expanded function type. It isn't added
    * to the graph. The graph only uses it to generate the call to the provider. It's part of
@@ -500,7 +506,19 @@ internal sealed interface IrBinding : BaseBinding<IrType, IrTypeKey, IrContextua
     override val contextualTypeKey: IrContextualTypeKey,
     /** The scope type the resource runs in, like Arrow's `ResourceScope`. */
     val scopeKey: IrContextualTypeKey,
+    /** The resource type alias the provider returns, like Arrow's `Resource`. */
+    val alias: ClassId,
   ) : StaticBinding {
+    /** True when the graph acquires this resource on first use. Validation sets it. */
+    var isLazy: Boolean = false
+
+    /** Returns a copy that one graph can classify without affecting other graphs. */
+    fun copyForGraph(): Resource = Resource(provided, contextualTypeKey, scopeKey, alias)
+
+    // A lazy resource suspends on first use. Every request for it is already deferred.
+    override val isSuspend: Boolean
+      get() = isLazy
+
     override val annotations: MetroAnnotations<IrAnnotation>
       get() = provided.annotations
 

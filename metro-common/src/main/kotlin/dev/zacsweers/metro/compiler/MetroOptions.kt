@@ -1122,6 +1122,27 @@ public enum class MetroOption(public val raw: RawMetroOption<*>) {
       valueMapper = { it.splitToSequence(':').mapToSet { ClassId.fromString(it, false) } },
     ),
   ),
+  RESOURCE_ADAPTERS(
+    RawMetroOption(
+      name = "resource-adapters",
+      defaultValue = emptyMap(),
+      valueDescription = "<alias1=adapter1:alias2=adapter2>",
+      description =
+        "Maps resource type aliases to the `ResourceAdapter` objects that acquire their lazily requested resource bindings. Format: alias1=adapter1:alias2=adapter2, with class IDs.",
+      required = false,
+      allowMultipleOccurrences = false,
+      valueMapper = { value ->
+        if (value.isBlank()) {
+          emptyMap()
+        } else {
+          value.split(":").associate { entry ->
+            val [alias, adapter] = entry.split("=", limit = 2)
+            ClassId.fromString(alias, false) to ClassId.fromString(adapter, false)
+          }
+        }
+      },
+    ),
+  ),
   ENABLE_DERIVED_BINDINGS(
     RawMetroOption.boolean(
       name = "enable-derived-bindings",
@@ -1470,6 +1491,8 @@ public class MetroOptions(
   public val enableSuspendProviders: Boolean =
     MetroOption.ENABLE_SUSPEND_PROVIDERS.raw.defaultValue.expectAs(),
   public val resourceTypes: Set<ClassId> = MetroOption.RESOURCE_TYPES.raw.defaultValue.expectAs(),
+  public val resourceAdapters: Map<ClassId, ClassId> =
+    MetroOption.RESOURCE_ADAPTERS.raw.defaultValue.expectAs(),
   public val enableDerivedBindings: Boolean =
     MetroOption.ENABLE_DERIVED_BINDINGS.raw.defaultValue.expectAs(),
   public val desugaredProviderSeverity: DiagnosticSeverity =
@@ -1900,6 +1923,7 @@ public class MetroOptions(
     public var enableFunctionProviders: Boolean = base.enableFunctionProviders
     public var enableSuspendProviders: Boolean = base.enableSuspendProviders
     public var resourceTypes: MutableSet<ClassId> = base.resourceTypes.toMutableSet()
+    public var resourceAdapters: MutableMap<ClassId, ClassId> = base.resourceAdapters.toMutableMap()
     public var enableDerivedBindings: Boolean = base.enableDerivedBindings
     public var desugaredProviderSeverity: DiagnosticSeverity = base.desugaredProviderSeverity
     public var enableKClassToClassInterop: Boolean = base.enableKClassToClassInterop
@@ -2286,6 +2310,8 @@ public class MetroOptions(
         MetroOption.ENABLE_FUNCTION_PROVIDERS -> enableFunctionProviders = value.expectAs()
         MetroOption.ENABLE_SUSPEND_PROVIDERS -> enableSuspendProviders = value.expectAs()
         MetroOption.RESOURCE_TYPES -> resourceTypes.addAll(value.expectAs<Set<ClassId>>())
+        MetroOption.RESOURCE_ADAPTERS ->
+          resourceAdapters.putAll(value.expectAs<Map<ClassId, ClassId>>())
         MetroOption.ENABLE_DERIVED_BINDINGS -> enableDerivedBindings = value.expectAs()
         MetroOption.DESUGARED_PROVIDER_SEVERITY ->
           desugaredProviderSeverity = value.diagnosticSeverity()
@@ -2393,6 +2419,7 @@ public class MetroOptions(
         enableFunctionProviders = enableFunctionProviders,
         enableSuspendProviders = enableSuspendProviders,
         resourceTypes = resourceTypes.toSet(),
+        resourceAdapters = resourceAdapters.toMap(),
         enableDerivedBindings = enableDerivedBindings,
         desugaredProviderSeverity =
           if (enableFunctionProviders) {

@@ -105,6 +105,7 @@
     "enableFunctionProviders": true,
     "enableSuspendProviders": true,
     "resourceTypes": [],
+    "resourceAdapters": {},
     "enableDerivedBindings": false,
     "desugaredProviderSeverity": "WARN",
     "enableKClassToClassInterop": false,

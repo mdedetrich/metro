@@ -495,6 +495,22 @@ internal class IrBindingGraph(
     )
   }
 
+  /**
+   * Every request made of this graph's own roots. That's its accessors, injectors, lifecycle
+   * parameters and keeps.
+   *
+   * A child graph's read is left out. The parent records it as a plain or provider request, so it
+   * doesn't show how the child asked for the value.
+   */
+  internal fun rootContextKeys(): Sequence<IrContextualTypeKey> =
+    sequenceOf(
+        accessors.keys.asSequence(),
+        injectors.keys.asSequence(),
+        lifecycleRoots.keys.asSequence(),
+        extraKeeps.keys.asSequence().filterNot { it in reservedContextKeys },
+      )
+      .flatten()
+
   /** Keys requested outside graph close. Keeps include the keys child graphs read from here. */
   internal fun rootsOutsideClose(): List<IrTypeKey> = buildList {
     accessors.keys.mapTo(this) { it.typeKey }

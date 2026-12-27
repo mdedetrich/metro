@@ -159,6 +159,13 @@ object MetroDirectives : SimpleDirectivesContainer() {
     valueDirective("Class IDs of resource type aliases, like `test/Resource`.") {
       ClassId.fromString(it, false)
     }
+  val RESOURCE_ADAPTERS by
+    valueDirective(
+      "Resource type alias and adapter object class IDs, like `Resource=FakeAdapter`.",
+    ) {
+      val [alias, adapter] = it.split("=", limit = 2)
+      ClassId.fromString(alias, false) to ClassId.fromString(adapter, false)
+    }
   val WITH_RUNTIME_COROUTINES by
     directive("Add Metro's runtime-coroutines artifact when suspend providers are disabled.")
   val WITHOUT_RUNTIME_COROUTINES by

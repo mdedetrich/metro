@@ -58,12 +58,43 @@ If acquiring a resource fails, creation fails with that error. The scope still h
 
 Reading a resource binding after creation returns the acquired instance and doesn't suspend. A resource provider can still depend on suspend bindings, because acquisition runs in a suspend context. `@OnGraphInit` callbacks run after every resource is acquired.
 
+## Lazy resources
+
+A resource binding that's only requested through `SuspendLazy<T>` or `suspend () -> T` is acquired on first use instead of during creation. The graph still owns it, and the consumer never sees the resource type.
+
+```kotlin
+@Inject
+class ReportJob(private val client: SuspendLazy<ReportClient>) {
+  suspend fun run() = client.await().export()
+}
+```
+
+Any other request needs the value once the graph exists, so it makes the resource eager. That includes a plain `T`, `Provider<T>` and `Lazy<T>`. Requests from graph extensions count too.
+
+Acquiring a resource outside the graph's scope is specific to each resource library, so a lazy resource needs a `ResourceAdapter` for its type alias. An adapter is an `object` with two functions. `allocate` acquires one resource on its own and returns it with its release. `onRelease` registers a release with a scope. Configure it next to the alias:
+
+```kotlin
+metro {
+  resourceTypes.add("arrow/fx/coroutines/Resource")
+  resourceAdapters.put("arrow/fx/coroutines/Resource", "com/example/ArrowResources")
+}
+```
+
+The graph keeps a registry of the lazy resources it acquired. It registers the registry's close step with the scope after it acquires its eager resources, so the scope closes the registry first. Lazy resources are released in reverse acquisition order, before the eager resources they can depend on.
+
+- Concurrent first requests share one acquisition.
+- A failed or cancelled acquisition isn't cached, so the next request tries again. The adapter releases whatever the failed attempt acquired.
+- Once the scope starts releasing, a lazy resource that wasn't acquired yet can't be. The request fails instead of acquiring something nothing would release.
+- Closing waits for acquisitions that are already running and releases them too.
+- A lazy resource is available once creation finishes. An eager resource that awaits a lazy one while it's being acquired fails with an error.
+
 ## Rules
 
 - A resource binding must be scoped.
 - A graph with resource bindings must be created through a factory function that suspends.
 - The graph needs a binding for the resource's scope type, such as `ResourceScope`. Passing it to the factory with `@Provides` is the usual way.
 - A resource binding can't contribute to a multibinding.
+- A lazy resource's type alias needs an object in `resourceAdapters` that implements `ResourceAdapter` for the resource's scope type.
 
 ## Graph extensions
 
@@ -86,4 +117,4 @@ suspend fun AppGraph.handleRequest() = resourceScope {
 } // The session is released here. The app graph's resources stay open.
 ```
 
-An extension without its own scope binding uses the parent's, so its resources are released with the parent. Its resources can depend on the parent's, which the parent already acquired.
+An extension without its own scope binding uses the parent's, so its resources are released with the parent. A lazy resource that an extension declares uses the extension's scope binding too, so it's released with the extension. Its resources can depend on the parent's, which the parent already acquired.

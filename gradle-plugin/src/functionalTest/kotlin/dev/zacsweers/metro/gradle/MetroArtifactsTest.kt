@@ -519,6 +519,7 @@ class MetroArtifactsTest {
                 "enableFunctionProviders": true,
                 "enableSuspendProviders": false,
                 "resourceTypes": [],
+                "resourceAdapters": {},
                 "enableDerivedBindings": false,
                 "desugaredProviderSeverity": "WARN",
                 "enableKClassToClassInterop": false,

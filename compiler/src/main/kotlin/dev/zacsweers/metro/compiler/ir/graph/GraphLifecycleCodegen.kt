@@ -8,6 +8,7 @@ import dev.zacsweers.metro.compiler.graph.GraphLifecyclePhase
 import dev.zacsweers.metro.compiler.ir.IrMetroContext
 import dev.zacsweers.metro.compiler.ir.allSupertypesSequence
 import dev.zacsweers.metro.compiler.ir.buildBlockBody
+import dev.zacsweers.metro.compiler.ir.builtinsFinderCompat
 import dev.zacsweers.metro.compiler.ir.createIrBuilder
 import dev.zacsweers.metro.compiler.ir.finalizeFakeOverride
 import dev.zacsweers.metro.compiler.ir.graph.expressions.BindingExpressionGenerator
@@ -32,8 +33,10 @@ import org.jetbrains.kotlin.ir.builders.declarations.buildVariable
 import org.jetbrains.kotlin.ir.builders.irAs
 import org.jetbrains.kotlin.ir.builders.irBlock
 import org.jetbrains.kotlin.ir.builders.irBlockBody
+import org.jetbrains.kotlin.ir.builders.irCallConstructor
 import org.jetbrains.kotlin.ir.builders.irGet
 import org.jetbrains.kotlin.ir.builders.irGetField
+import org.jetbrains.kotlin.ir.builders.irGetObject
 import org.jetbrains.kotlin.ir.builders.irIfThen
 import org.jetbrains.kotlin.ir.builders.irTemporary
 import org.jetbrains.kotlin.ir.builders.irTry
@@ -46,6 +49,7 @@ import org.jetbrains.kotlin.ir.expressions.IrExpression
 import org.jetbrains.kotlin.ir.expressions.impl.IrCatchImpl
 import org.jetbrains.kotlin.ir.irAttribute
 import org.jetbrains.kotlin.ir.types.typeWith
+import org.jetbrains.kotlin.ir.util.constructors
 import org.jetbrains.kotlin.ir.util.functions
 import org.jetbrains.kotlin.ir.util.hasAnnotation
 import org.jetbrains.kotlin.ir.util.kotlinFqName
@@ -145,7 +149,8 @@ internal fun IrClass.needsLifecycleInit(): Boolean =
   lifecycleInitFunctions != null || suspendInitCallback() != null || hasResourceBindings()
 
 /** A graph with resource bindings acquires them in `metroInit()`, so its creators must suspend. */
-internal fun IrClass.hasResourceBindings(): Boolean = !resourceBindingKeys.isNullOrEmpty()
+internal fun IrClass.hasResourceBindings(): Boolean =
+  !resourceBindingKeys.isNullOrEmpty() || !lazyResourceBindingKeys.isNullOrEmpty()
 
 /**
  * Runs any work the constructor can't do before returning the new graph.
@@ -256,8 +261,10 @@ internal class IrGraphLifecycleGenerator(
   private val graphName = node.sourceGraph.sourceGraphIfMetroGraph.name.asString()
   private val parentStateField = parentGraphParam?.type?.rawTypeOrNull()?.lifecycleStateField
   private val resourceKeys = graphClass.resourceBindingKeys.orEmpty()
-  // Resources are acquired before init callbacks, so both run in metroInit() when there are any.
-  private val hasSuspendInit = graphClass.suspendInitCallback() != null || resourceKeys.isNotEmpty()
+  private val lazyResourceKeys = graphClass.lazyResourceBindingKeys.orEmpty()
+  // Resources are set up before init callbacks, so both run in metroInit() when there are any.
+  private val hasSuspendInit =
+    graphClass.suspendInitCallback() != null || graphClass.hasResourceBindings()
   private val hasInitCallbacks =
     node.lifecycleCallbacks.any { it.phase == GraphLifecyclePhase.INIT }
 
@@ -298,6 +305,7 @@ internal class IrGraphLifecycleGenerator(
         if (hasSuspendInit) {
           check(init.isSuspend) { "Suspend init requires a suspend creator for $graphName." }
           acquireResources(receiver)
+          attachLazyResources(receiver)
           if (hasInitCallbacks) {
             +irLifecyclePhase(GraphLifecyclePhase.INIT, receiver, isSuspend = true) {
               invokeCallbacks(GraphLifecyclePhase.INIT, receiver)
@@ -366,6 +374,70 @@ internal class IrGraphLifecycleGenerator(
         dispatchReceiver = irAs(slot, metroSymbols.resourceSlot.typeWith(valueType)),
         args = listOf(acquired),
       )
+    }
+  }
+
+  /**
+   * Gives each lazily acquired resource a registry that owns what it acquires. There's one registry
+   * for each resource type alias and scope. For Arrow's `Resource<T>`, that looks roughly like
+   * this:
+   * ```kotlin
+   * val registry = LazyResourceRegistry<ResourceScope>(ArrowResources)
+   * registry.registerWith(scope)
+   * (reportClientProvider as LazyResource<ResourceScope, ReportClient>).attach(registry)
+   * ```
+   *
+   * This runs after eager acquisition, so the scope closes the registry before it releases any
+   * eager resource. Lazy resources can depend on eager ones.
+   */
+  private fun IrBlockBodyBuilder.attachLazyResources(receiver: IrValueParameter) {
+    if (lazyResourceKeys.isEmpty()) {
+      return
+    }
+
+    val lazyResource = checkNotNull(metroSymbols.lazyResource)
+    val registryClass = checkNotNull(metroSymbols.lazyResourceRegistry)
+    val generator = expressionGeneratorFactory.create(receiver)
+    val bindings = lazyResourceKeys.map { bindingGraph.requireBinding(it) as IrBinding.Resource }
+    for ([group, members] in bindings.groupBy { it.alias to it.scopeKey }) {
+      val [alias, scopeKey] = group
+      val scopeType = scopeKey.typeKey.type
+      val adapterId = checkNotNull(options.resourceAdapters[alias])
+      val adapter = checkNotNull(builtinsFinderCompat().findClass(adapterId))
+      val registry =
+        irTemporary(
+          irCallConstructor(registryClass.constructors.single(), listOf(scopeType)).apply {
+            type = registryClass.typeWith(scopeType)
+            arguments[0] = irGetObject(adapter)
+          },
+          "lazyResources",
+        )
+
+      val scope =
+        generator.generateBindingCode(
+          bindingGraph.requireBinding(scopeKey.typeKey),
+          scopeKey,
+          BindingExpressionGenerator.AccessType.INSTANCE,
+        )
+      +irInvoke(
+        callee = checkNotNull(metroSymbols.lazyResourceRegistryRegisterWith),
+        dispatchReceiver = irGet(registry),
+        args = listOf(scope),
+      )
+
+      for (binding in members) {
+        val field =
+          generator.generateBindingCode(
+            binding,
+            binding.contextualTypeKey,
+            BindingExpressionGenerator.AccessType.SUSPEND_PROVIDER,
+          )
+        +irInvoke(
+          callee = checkNotNull(metroSymbols.lazyResourceAttach),
+          dispatchReceiver = irAs(field, lazyResource.typeWith(scopeType, binding.typeKey.type)),
+          args = listOf(irGet(registry)),
+        )
+      }
     }
   }
 

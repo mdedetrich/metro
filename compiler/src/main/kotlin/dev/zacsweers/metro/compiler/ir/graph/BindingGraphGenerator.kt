@@ -344,7 +344,8 @@ internal class BindingGraphGenerator(
 
         // Generic factory views share an IR class and own bindings with different parameter types.
         // A resource provider binds the value its resource produces instead of the resource.
-        val binding = providerFactory.resourceBindingOrNull() ?: providerFactory.providedBinding
+        val binding =
+          providerFactory.resourceBindingOrNull()?.copyForGraph() ?: providerFactory.providedBinding
 
         // Add the binding to the lookup (duplicates tracked as lists)
         putBinding(binding.typeKey, isLocallyDeclared = isLocallyDeclared, binding)
