@@ -41,7 +41,9 @@ internal class SuspendBindingAnalysis(
     SuspendBindingWorklist(
       findBinding = findBinding,
       bindingIsSuspend = { it.isSuspend },
-      skipDependencyTraversal = { it is IrBinding.AssistedFactory },
+      // The graph acquires resources during creation, so reading one never suspends. Their
+      // providers can still depend on suspend bindings, because acquisition runs in metroInit().
+      skipDependencyTraversal = { it is IrBinding.AssistedFactory || it is IrBinding.Resource },
       rules = rules,
       currentGraphGeneration = currentGraphGeneration,
     )

@@ -1487,6 +1487,22 @@ internal class IrBindingGraph(
     )
   }
 
+  /**
+   * Whether this key is a `suspend S.() -> T` function type for [key]'s type and qualifier. A
+   * resource provider whose alias Metro doesn't recognize binds this type instead of `T`.
+   */
+  private fun IrTypeKey.producesAsResource(key: IrTypeKey): Boolean {
+    val isSameQualifier = qualifier == key.qualifier
+    val isSuspendFunction1 = type.rawTypeOrNull()?.classId == MetroIds.ClassIds.SuspendFunction1
+    if (!isSameQualifier || !isSuspendFunction1) {
+      return false
+    }
+
+    // A suspend function type with one parameter has the parameter type and then the return type.
+    val arguments = (type as? IrSimpleType)?.arguments ?: return false
+    return arguments.getOrNull(1)?.typeOrNull == key.type
+  }
+
   private fun findSimilarBindings(key: IrTypeKey): Map<IrTypeKey, SimilarBinding> {
     // Use a map to avoid reporting duplicates
     val similarBindings = mutableMapOf<IrTypeKey, SimilarBinding>()
@@ -1582,6 +1598,19 @@ internal class IrBindingGraph(
               SimilarBinding(bindingKey, binding, "Multibinding"),
             )
           }
+        }
+
+        binding is IrBinding.Provided && bindingKey.producesAsResource(key) -> {
+          @Suppress("RETURN_VALUE_NOT_USED")
+          similarBindings.putIfAbsent(
+            bindingKey,
+            SimilarBinding(
+              bindingKey,
+              binding,
+              "Produces this type as a resource, but isn't a resource binding. A resource " +
+                "binding's declared return type must be a type alias listed in `resourceTypes`",
+            ),
+          )
         }
 
         bindingKey.type == key.type -> {

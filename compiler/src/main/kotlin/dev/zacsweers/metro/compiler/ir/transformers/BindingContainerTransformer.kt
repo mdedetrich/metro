@@ -34,12 +34,15 @@ import dev.zacsweers.metro.compiler.ir.allocateName
 import dev.zacsweers.metro.compiler.ir.annotationClass
 import dev.zacsweers.metro.compiler.ir.annotationsIn
 import dev.zacsweers.metro.compiler.ir.buildAnnotation
+import dev.zacsweers.metro.compiler.ir.constArgumentOfTypeAt
 import dev.zacsweers.metro.compiler.ir.copyTo
 import dev.zacsweers.metro.compiler.ir.createIrBuilder
 import dev.zacsweers.metro.compiler.ir.deepCopyWithSymbols
 import dev.zacsweers.metro.compiler.ir.dispatchReceiverFor
 import dev.zacsweers.metro.compiler.ir.finalizeFakeOverride
 import dev.zacsweers.metro.compiler.ir.generateDefaultConstructorBody
+import dev.zacsweers.metro.compiler.ir.getAnnotation
+import dev.zacsweers.metro.compiler.ir.graph.firResourceAlias
 import dev.zacsweers.metro.compiler.ir.implements
 import dev.zacsweers.metro.compiler.ir.includedClasses
 import dev.zacsweers.metro.compiler.ir.irCallableMetadata
@@ -584,6 +587,11 @@ internal class BindingContainerTransformer(
             isPropertyAccessor = reference.isPropertyAccessor,
             // Both signature carriers refer to the same generated helper.
             newInstanceName = bytecodeFunction.name,
+            returnTypeAlias =
+              factoryCls
+                .getAnnotation(MetroIds.FqNames.CallableMetadataClass)
+                ?.constArgumentOfTypeAt<String>(6)
+                ?.ifEmpty { null } ?: firResourceAlias(sourceFunction),
           )
         } else if (backingField != null) {
           if (useCreatorSignatureCarrier) {
@@ -612,6 +620,7 @@ internal class BindingContainerTransformer(
               isPropertyAccessor = reference.isPropertyAccessor,
               newInstanceName = reference.name,
               isCompanionBlockMember = reference.isCompanionBlockMember,
+              returnTypeAlias = null,
               function = copiedSourceFunction,
               signatureFunction = signatureFunction,
               // Fields can't declare type parameters.
@@ -1088,6 +1097,12 @@ internal class BindingContainerTransformer(
           annotation.arguments[4] = irString(reference.name.asString())
           if (reference.isCompanionBlockMember) {
             annotation.arguments[5] = irBoolean(true)
+          }
+          // Other modules read the resource alias from here when classes are generated in IR.
+          val sourceFunction = reference.callee?.owner as? IrSimpleFunction
+          val returnTypeAlias = sourceFunction?.let { firResourceAlias(it) }
+          if (returnTypeAlias != null) {
+            annotation.arguments[6] = irString(returnTypeAlias)
           }
         }
       }

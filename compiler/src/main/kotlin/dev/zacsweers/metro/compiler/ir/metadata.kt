@@ -186,6 +186,11 @@ private fun createGraphProto(
                 is ProviderFactory.Metro -> factory.isCompanionBlockMember
                 is ProviderFactory.Dagger -> false
               },
+            return_type_alias =
+              when (factory) {
+                is ProviderFactory.Metro -> factory.returnTypeAlias.orEmpty()
+                is ProviderFactory.Dagger -> ""
+              },
           )
         }
         .sortedBy { it.class_id },

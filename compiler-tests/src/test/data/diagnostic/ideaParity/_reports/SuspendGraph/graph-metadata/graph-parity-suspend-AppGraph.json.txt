@@ -104,6 +104,7 @@
     "enableProviderInlining": true,
     "enableFunctionProviders": true,
     "enableSuspendProviders": true,
+    "resourceTypes": [],
     "enableDerivedBindings": false,
     "desugaredProviderSeverity": "WARN",
     "enableKClassToClassInterop": false,

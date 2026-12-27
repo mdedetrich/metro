@@ -52,6 +52,7 @@ import org.jetbrains.kotlin.ir.builders.irBlock
 import org.jetbrains.kotlin.ir.builders.irCallConstructor
 import org.jetbrains.kotlin.ir.builders.irGet
 import org.jetbrains.kotlin.ir.builders.irGetObject
+import org.jetbrains.kotlin.ir.builders.irString
 import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrFunction
 import org.jetbrains.kotlin.ir.declarations.IrProperty
@@ -308,7 +309,33 @@ private constructor(
           generateGraphExtensionFactoryCode(binding, contextualTypeKey, bindingKind)
         is GraphDependency ->
           generateGraphDependencyCode(binding, contextualTypeKey, accessType, bindingKind)
+        is Resource -> generateResourceSlot(binding, accessType, fieldInitKey)
       }
+    }
+
+  /**
+   * Creates the slot that holds a resource binding's value. Resource bindings always have a field,
+   * and every read goes through it, so this only runs for the field's own initializer.
+   */
+  context(scope: IrBuilderWithScope)
+  private fun generateResourceSlot(
+    binding: IrBinding.Resource,
+    accessType: AccessType,
+    fieldInitKey: IrTypeKey?,
+  ): IrExpression =
+    with(scope) {
+      val initializesField = fieldInitKey == binding.typeKey
+      if (!initializesField || accessType != AccessType.PROVIDER) {
+        reportCompilerBug("Resource binding ${binding.typeKey} was read without its field.")
+      }
+
+      val valueType = binding.typeKey.type
+      irInvoke(
+        callee = metroSymbols.resourceSlotConstructor,
+        typeHint = metroSymbols.resourceSlot.typeWith(valueType),
+        typeArgs = listOf(valueType),
+        args = listOf(irString(binding.typeKey.renderForDiagnostic(short = true))),
+      )
     }
 
   context(scope: IrBuilderWithScope)

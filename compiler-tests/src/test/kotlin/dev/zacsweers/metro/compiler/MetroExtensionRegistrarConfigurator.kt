@@ -262,6 +262,8 @@ class MetroExtensionRegistrarConfigurator(
         enableSuspendProviders = true
       }
 
+      resourceTypes.addAll(module.directives[MetroDirectives.RESOURCE_TYPES])
+
       if (MetroDirectives.ENABLE_DERIVED_BINDINGS in module.directives) {
         enableDerivedBindings = true
       }

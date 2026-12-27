@@ -29,6 +29,7 @@ import org.jetbrains.kotlin.ir.builders.IrBuilderWithScope
 import org.jetbrains.kotlin.ir.builders.IrStatementsBuilder
 import org.jetbrains.kotlin.ir.builders.declarations.addFunction
 import org.jetbrains.kotlin.ir.builders.declarations.buildVariable
+import org.jetbrains.kotlin.ir.builders.irAs
 import org.jetbrains.kotlin.ir.builders.irBlock
 import org.jetbrains.kotlin.ir.builders.irBlockBody
 import org.jetbrains.kotlin.ir.builders.irGet
@@ -44,6 +45,7 @@ import org.jetbrains.kotlin.ir.declarations.IrValueParameter
 import org.jetbrains.kotlin.ir.expressions.IrExpression
 import org.jetbrains.kotlin.ir.expressions.impl.IrCatchImpl
 import org.jetbrains.kotlin.ir.irAttribute
+import org.jetbrains.kotlin.ir.types.typeWith
 import org.jetbrains.kotlin.ir.util.functions
 import org.jetbrains.kotlin.ir.util.hasAnnotation
 import org.jetbrains.kotlin.ir.util.kotlinFqName
@@ -140,7 +142,10 @@ internal fun IrClass.suspendInitCallback(): IrSimpleFunction? =
 /** Creators must call `metroInit()` when registration or an init callback can suspend. */
 context(context: IrMetroContext)
 internal fun IrClass.needsLifecycleInit(): Boolean =
-  lifecycleInitFunctions != null || suspendInitCallback() != null
+  lifecycleInitFunctions != null || suspendInitCallback() != null || hasResourceBindings()
+
+/** A graph with resource bindings acquires them in `metroInit()`, so its creators must suspend. */
+internal fun IrClass.hasResourceBindings(): Boolean = !resourceBindingKeys.isNullOrEmpty()
 
 /**
  * Runs any work the constructor can't do before returning the new graph.
@@ -250,7 +255,9 @@ internal class IrGraphLifecycleGenerator(
   // Extensions and dynamic graphs are generated classes, so spans use the graph they implement.
   private val graphName = node.sourceGraph.sourceGraphIfMetroGraph.name.asString()
   private val parentStateField = parentGraphParam?.type?.rawTypeOrNull()?.lifecycleStateField
-  private val hasSuspendInit = graphClass.suspendInitCallback() != null
+  private val resourceKeys = graphClass.resourceBindingKeys.orEmpty()
+  // Resources are acquired before init callbacks, so both run in metroInit() when there are any.
+  private val hasSuspendInit = graphClass.suspendInitCallback() != null || resourceKeys.isNotEmpty()
   private val hasInitCallbacks =
     node.lifecycleCallbacks.any { it.phase == GraphLifecyclePhase.INIT }
 
@@ -290,13 +297,75 @@ internal class IrGraphLifecycleGenerator(
       init.buildBlockBody {
         if (hasSuspendInit) {
           check(init.isSuspend) { "Suspend init requires a suspend creator for $graphName." }
-          +irLifecyclePhase(GraphLifecyclePhase.INIT, receiver, isSuspend = true) {
-            invokeCallbacks(GraphLifecyclePhase.INIT, receiver)
+          acquireResources(receiver)
+          if (hasInitCallbacks) {
+            +irLifecyclePhase(GraphLifecyclePhase.INIT, receiver, isSuspend = true) {
+              invokeCallbacks(GraphLifecyclePhase.INIT, receiver)
+            }
           }
         }
 
         registerWithParent(receiver, isSuspend = init.isSuspend)
       }
+    }
+  }
+
+  /**
+   * Acquires each resource binding in dependency order and stores it in its slot. For a binding
+   * whose provider returns Arrow's `Resource<T>`, that looks roughly like this:
+   * ```kotlin
+   * (httpClientProvider as ResourceSlot<HttpClient>).set(httpClient(config).invoke(scope))
+   * ```
+   *
+   * Invoking the resource with its scope is what Arrow's `bind()` does, so the scope registers the
+   * resource's release. A failure propagates out of creation, and the scope releases what was
+   * already acquired.
+   */
+  private fun IrBlockBodyBuilder.acquireResources(receiver: IrValueParameter) {
+    if (resourceKeys.isEmpty()) {
+      return
+    }
+
+    val generator = expressionGeneratorFactory.create(receiver)
+    for (key in resourceKeys) {
+      val binding = bindingGraph.requireBinding(key) as IrBinding.Resource
+      val valueType = key.type
+
+      // The provider can read resources that come earlier in the order. Their slots are filled.
+      val resource =
+        generator.generateBindingCode(
+          binding.provided,
+          binding.provided.contextualTypeKey,
+          BindingExpressionGenerator.AccessType.INSTANCE,
+        )
+      val scopeBinding = bindingGraph.requireBinding(binding.scopeKey.typeKey)
+      val scope =
+        generator.generateBindingCode(
+          scopeBinding,
+          binding.scopeKey,
+          BindingExpressionGenerator.AccessType.INSTANCE,
+        )
+      val invoke =
+        irBuiltIns.suspendFunctionN(1).functions.single { it.name.asString() == "invoke" }
+      val acquired =
+        irInvoke(
+          callee = invoke.symbol,
+          dispatchReceiver = resource,
+          args = listOf(scope),
+          typeHint = valueType,
+        )
+
+      val slot =
+        generator.generateBindingCode(
+          binding,
+          binding.contextualTypeKey,
+          BindingExpressionGenerator.AccessType.PROVIDER,
+        )
+      +irInvoke(
+        callee = metroSymbols.resourceSlotSet,
+        dispatchReceiver = irAs(slot, metroSymbols.resourceSlot.typeWith(valueType)),
+        args = listOf(acquired),
+      )
     }
   }
 

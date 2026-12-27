@@ -48,9 +48,11 @@ import dev.zacsweers.metro.compiler.ir.graph.IrBinding
 import dev.zacsweers.metro.compiler.ir.graph.IrBindingGraph
 import dev.zacsweers.metro.compiler.ir.graph.IrBindingStack
 import dev.zacsweers.metro.compiler.ir.graph.IrGraphExtensionGenerator
+import dev.zacsweers.metro.compiler.ir.graph.boundTypeKey
 import dev.zacsweers.metro.compiler.ir.graph.generatedGraphExtensionData
 import dev.zacsweers.metro.compiler.ir.graph.originalDeclarationIfOverride
 import dev.zacsweers.metro.compiler.ir.graph.suspendInitCallback
+import dev.zacsweers.metro.compiler.ir.graph.validateResourceBindings
 import dev.zacsweers.metro.compiler.ir.irLazy
 import dev.zacsweers.metro.compiler.ir.isAnnotatedWithAny
 import dev.zacsweers.metro.compiler.ir.isExternalParent
@@ -428,8 +430,10 @@ internal class DependencyGraphTransformer(
 
         if (providerFactory.annotations.isScoped) {
           // skip @GraphPrivate bindings
-          if (providerFactory.typeKey !in node.graphPrivateKeys) {
-            parentKeys.add(providerFactory.typeKey)
+          // A resource provider binds the value its resource produces.
+          val typeKey = providerFactory.boundTypeKey()
+          if (typeKey !in node.graphPrivateKeys) {
+            parentKeys.add(typeKey)
           }
         }
       }
@@ -718,6 +722,18 @@ internal class DependencyGraphTransformer(
     sealResult.reportUnusedInputs(unit.dependencyGraphDeclaration)
 
     if (sealResult.hasErrors) {
+      unit.hasErrors = true
+    }
+
+    val hasValidResources =
+      unit.hasErrors ||
+        validateResourceBindings(
+          node,
+          bindingGraph,
+          sealResult.sortedKeys,
+          sealResult.reachableKeys,
+        )
+    if (!hasValidResources) {
       unit.hasErrors = true
     }
 

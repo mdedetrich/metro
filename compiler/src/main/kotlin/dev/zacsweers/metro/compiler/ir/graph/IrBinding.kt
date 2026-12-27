@@ -481,6 +481,56 @@ internal sealed interface IrBinding : BaseBinding<IrType, IrTypeKey, IrContextua
     override fun toString() = renderDescriptionDiagnostic(short = true, underlineTypeKey = false)
   }
 
+  /**
+   * A resource binding, from a `@Provides` declaration that returns a configured resource type
+   * alias such as Arrow's `Resource<T>`. The alias expands to `suspend Scope.() -> T`, and this
+   * binding provides `T`.
+   *
+   * The graph acquires every resource binding during creation, in dependency order, by invoking the
+   * provider's value with the graph's [scopeKey] binding. It stores each result in a
+   * `ResourceSlot`, so requests for `T` read it without suspending.
+   *
+   * [provided] is the provider's own binding, keyed by the expanded function type. It isn't added
+   * to the graph. The graph only uses it to generate the call to the provider. It's part of
+   * equality, so resource bindings of the same type from different providers stay distinct.
+   */
+  @Poko
+  class Resource(
+    val provided: Provided,
+    override val contextualTypeKey: IrContextualTypeKey,
+    /** The scope type the resource runs in, like Arrow's `ResourceScope`. */
+    val scopeKey: IrContextualTypeKey,
+  ) : StaticBinding {
+    override val annotations: MetroAnnotations<IrAnnotation>
+      get() = provided.annotations
+
+    override val typeKey: IrTypeKey = contextualTypeKey.typeKey
+
+    override val dependencies: List<IrContextualTypeKey> by irLazy {
+      provided.dependencies + scopeKey
+    }
+
+    override val parameters: Parameters
+      get() = provided.parameters
+
+    override val scope: IrAnnotation?
+      get() = provided.scope
+
+    override val nameHint: String
+      get() = provided.nameHint
+
+    override val reportableDeclaration: IrDeclarationWithName
+      get() = provided.reportableDeclaration
+
+    override val diagnosticTypeName: String
+      get() = "Resource"
+
+    override fun renderDescriptionDiagnostic(short: Boolean, underlineTypeKey: Boolean) =
+      provided.renderDescriptionDiagnostic(short, underlineTypeKey)
+
+    override fun toString() = renderDescriptionDiagnostic(short = true, underlineTypeKey = false)
+  }
+
   /** Represents an aliased binding, i.e. `@Binds`. Can be a multibinding. */
   @Poko
   class Alias(

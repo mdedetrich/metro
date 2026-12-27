@@ -1212,7 +1212,10 @@ internal class IrGraphGenerator(
       val switchingId = shardBinding.switchingId
 
       val isSuspendBinding = bindingGraph.isSuspend(binding, contextKey)
-      val requiresDoubleCheck = isScoped && (isProviderType || isSuspendBinding)
+      // A resource's slot already holds the single instance.
+      val isResource = binding is IrBinding.Resource
+      val needsMemoization = isScoped && !isResource
+      val requiresDoubleCheck = needsMemoization && (isProviderType || isSuspendBinding)
 
       context(scope: IrBuilderWithScope)
       fun IrExpression.applyScoping(): IrExpression {

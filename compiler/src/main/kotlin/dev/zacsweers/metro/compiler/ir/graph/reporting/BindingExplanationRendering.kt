@@ -126,6 +126,7 @@ private fun IrBinding.selectionReason(): BindingReason =
     is IrBinding.GraphDependency -> BindingReason.SELECTED_EXPLICIT
     is IrBinding.Multibinding -> BindingReason.SELECTED_MULTIBINDING
     is IrBinding.CustomWrapper -> BindingReason.SELECTED_OPTIONAL
+    is IrBinding.Resource -> BindingReason.SELECTED_EXPLICIT
     is IrBinding.ConstructorInjected ->
       if (explicitBinding == null) BindingReason.SELECTED_IMPLICIT
       else BindingReason.SELECTED_EXPLICIT

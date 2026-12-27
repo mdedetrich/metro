@@ -403,6 +403,20 @@ internal class Symbols(
     suspendDoubleCheckCompanionObject?.requireSimpleFunction("lazy")
   }
 
+  val resourceSlot: IrClassSymbol by irLazy {
+    builtinsFinder.findClass(
+      ClassId(FqNames.metroRuntimeInternalPackage, "ResourceSlot".asName()),
+    )!!
+  }
+
+  val resourceSlotConstructor: IrConstructorSymbol by irLazy {
+    resourceSlot.constructors.single()
+  }
+
+  val resourceSlotSet: IrSimpleFunctionSymbol by irLazy {
+    resourceSlot.requireSimpleFunction("set")
+  }
+
   private val metroDelegateFactory: IrClassSymbol by irLazy {
     builtinsFinder.findClass(
       ClassId(FqNames.metroRuntimeInternalPackage, "DelegateFactory".asName()),

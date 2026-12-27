@@ -5,6 +5,7 @@ package dev.zacsweers.metro.compiler
 import java.util.EnumSet
 import java.util.Locale
 import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity
+import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.test.directives.model.DirectiveApplicability
 import org.jetbrains.kotlin.test.directives.model.RegisteredDirectives
 import org.jetbrains.kotlin.test.directives.model.SimpleDirectivesContainer
@@ -154,6 +155,10 @@ object MetroDirectives : SimpleDirectivesContainer() {
     directive(
       "Enable experimental suspend provider support and add Metro's runtime-coroutines artifact.",
     )
+  val RESOURCE_TYPES by
+    valueDirective("Class IDs of resource type aliases, like `test/Resource`.") {
+      ClassId.fromString(it, false)
+    }
   val WITH_RUNTIME_COROUTINES by
     directive("Add Metro's runtime-coroutines artifact when suspend providers are disabled.")
   val WITHOUT_RUNTIME_COROUTINES by
