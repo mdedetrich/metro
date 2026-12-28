@@ -59,6 +59,7 @@ val metroMavenCentralContent =
     includeGroupAndSubgroups("de.cketti.unicode")
     includeGroupAndSubgroups("dev.drewhamilton")
     includeGroupAndSubgroups("dk.brics")
+    includeGroupAndSubgroups("io.arrow-kt")
     includeGroupAndSubgroups("io.github")
     includeGroup("io.grpc")
     includeGroupAndSubgroups("io.insert-koin")

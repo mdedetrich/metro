@@ -32,6 +32,7 @@ rootProject.name = "metro-samples"
 
 include(
   ":android-app",
+  ":arrow-resource",
   ":circuit-app",
   ":compose-viewmodels:androidApp",
   ":compose-viewmodels:app",
