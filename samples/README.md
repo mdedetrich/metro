@@ -6,6 +6,10 @@ The samples directory contains various sample projects demonstrating different u
 
 A simple Android sample app that demonstrates using Metro to constructor-inject Android framework components like `Activity`, `Fragment`, and `ViewModel` with multibindings.
 
+## [arrow-resource](https://github.com/ZacSweers/metro/tree/main/samples/arrow-resource)
+
+A command-line sample that demonstrates resource bindings with Arrow's `Resource` and `ResourceScope`. Shows acquisition on first request, concurrent acquisition, `SuspendLazy` requests, and a graph extension with its own resource scope.
+
 ## [circuit-app](https://github.com/ZacSweers/metro/tree/main/samples/circuit-app)
 
 A multiplatform sample that demonstrates using Metro with [Circuit](https://github.com/slackhq/circuit) and Jetpack Compose.

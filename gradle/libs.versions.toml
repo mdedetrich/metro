@@ -108,6 +108,7 @@ metro-viewmodel = { module = "dev.zacsweers.metro:metrox-viewmodel", version.ref
 metro-viewmodelCompose = { module = "dev.zacsweers.metro:metrox-viewmodel-compose", version.ref = "metroArtifacts" }
 
 asm = "org.ow2.asm:asm:9.11.1"
+arrow-fx-coroutines = "io.arrow-kt:arrow-fx-coroutines:2.4.0"
 android-gradlePlugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }
 
 androidx-activity = "androidx.activity:activity-compose:1.13.1"
