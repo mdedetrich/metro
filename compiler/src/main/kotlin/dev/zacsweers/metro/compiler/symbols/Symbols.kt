@@ -410,6 +410,9 @@ internal class Symbols(
   val resourceAcquisitionsAcquireAll by irLazy {
     resourceAcquisitions?.requireSimpleFunction("acquireAll")
   }
+  val resourceAcquisitionsPrefetching by irLazy {
+    resourceAcquisitions?.requireSimpleFunction("prefetching")
+  }
 
   private val metroDelegateFactory: IrClassSymbol by irLazy {
     builtinsFinder.findClass(

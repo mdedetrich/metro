@@ -60,4 +60,29 @@ class ResourceAcquisitionsTest {
     assertEquals("acquisition failed", failure.message)
     assertTrue(cancelled.isCompleted)
   }
+
+  @Test
+  fun `skips resources that are already acquired`() = runTest {
+    var calls = 0
+    val acquired = SuspendDoubleCheck.provider(SuspendProvider { calls++ })
+    acquired()
+
+    ResourceAcquisitions.acquireAll(acquired, acquired)
+
+    assertEquals(1, calls)
+  }
+
+  @Test
+  fun `prefetching acquires resources before each call`() = runTest {
+    val events = mutableListOf<String>()
+    val provider =
+      ResourceAcquisitions.prefetching(
+        SuspendProvider { events += "create" },
+        SuspendProvider { events += "acquire" },
+      )
+
+    provider()
+
+    assertEquals(listOf("acquire", "create"), events)
+  }
 }

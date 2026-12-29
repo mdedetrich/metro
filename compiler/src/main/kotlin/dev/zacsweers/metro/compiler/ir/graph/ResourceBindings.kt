@@ -167,20 +167,27 @@ internal fun firResourceAlias(function: IrSimpleFunction): String? {
 }
 
 /**
- * Returns the resource bindings that [resource]'s provider waits for when it's first requested.
+ * Returns the resource bindings that [binding] waits for when it's created.
  *
  * These are the resources its dependencies reach through plain requests, through any number of
- * other bindings. The search stops at each resource, because that resource acquires its own
- * dependencies the same way. It also stops at deferred requests, such as `SuspendLazy<T>`, because
- * the provider doesn't await those while it acquires.
+ * other bindings. For a resource binding, that starts at its provider's dependencies. The search
+ * stops at each resource, because that resource acquires its own dependencies the same way. It also
+ * stops at deferred requests, such as `SuspendLazy<T>`, because creating the binding doesn't await
+ * those.
  */
 internal fun resourceAcquisitionWaits(
-  resource: IrBinding.Resource,
+  binding: IrBinding,
   bindingGraph: IrBindingGraph,
 ): List<IrContextualTypeKey> {
+  val dependencies =
+    if (binding is IrBinding.Resource) {
+      binding.provided.dependencies
+    } else {
+      binding.dependencies
+    }
   val waits = mutableListOf<IrContextualTypeKey>()
-  val visited = mutableSetOf(resource.typeKey)
-  val pending = ArrayDeque(resource.provided.dependencies)
+  val visited = mutableSetOf(binding.typeKey)
+  val pending = ArrayDeque(dependencies)
   while (pending.isNotEmpty()) {
     val request = pending.removeFirst()
     val isNewPlainRequest = !request.isDeferrable && visited.add(request.typeKey)

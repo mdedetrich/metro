@@ -62,7 +62,7 @@ If acquiring a resource fails, the request fails with that error. The scope stil
 
 ## Concurrent acquisition
 
-When a resource is first requested, Metro acquires the resources it depends on concurrently, then the resource itself. Each of those does the same for its own dependencies. A resource that several others depend on is acquired once, because resource bindings are scoped.
+When Metro creates a binding that waits for two or more resources, it acquires them concurrently first. That applies to a resource's first request, and also to injected classes and plain providers. Each of those resources does the same for its own dependencies. A resource that several others depend on is acquired once, because resource bindings are scoped.
 
 ```kotlin
 @Provides
@@ -71,7 +71,7 @@ fun server(database: Database, cache: Cache): Resource<Server> =
   resource({ Server(database, cache) }) { server, _ -> server.stop() }
 ```
 
-The first request for `Server` acquires `Database` and `Cache` at the same time. `Server` is acquired once both finish, so the scope still releases it first. The order between `Database` and `Cache` isn't fixed.
+The first request for `Server` acquires `Database` and `Cache` at the same time. The same happens for `@Inject class Server(val database: Database, val cache: Cache)`. `Server` is acquired once both finish, so the scope still releases it first. The order between `Database` and `Cache` isn't fixed.
 
 Metro follows plain requests through other bindings, so a resource that a dependency's constructor needs counts too. It doesn't follow deferred requests such as `SuspendLazy<T>` or `suspend () -> T`, because those aren't awaited while the provider acquires.
 

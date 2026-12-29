@@ -131,6 +131,9 @@ private constructor(
   }
 
   private val wrappedTypeGenerators = listOf(IrOptionalExpressionGenerator).associateBy { it.key }
+
+  // Bindings can be generated many times, and their waits don't change.
+  private val resourceWaitsCache = mutableMapOf<IrTypeKey, List<IrContextualTypeKey>>()
   private val multibindingExpressionGenerator by irLazy {
     MultibindingExpressionGenerator(this, factory, receiverScope)
   }
@@ -282,6 +285,46 @@ private constructor(
   ): IrExpression =
     with(scope) {
       val bindingKind = binding.diagnosticTypeName
+      val expression =
+        generateBindingExpression(binding, contextualTypeKey, accessType, fieldInitKey, bindingKind)
+
+      // A resource binding requests its waits itself, before it invokes the resource.
+      val acquiresWaits = binding is ConstructorInjected || binding is Provided
+      if (!acquiresWaits) {
+        return expression
+      }
+
+      val waits = resourceWaitProviders(binding, fieldInitKey) ?: return expression
+      return when (accessType) {
+        AccessType.INSTANCE ->
+          irBlock(resultType = expression.type) {
+            +acquireResources(waits)
+            +expression
+          }
+
+        AccessType.SUSPEND_PROVIDER ->
+          irInvoke(
+            dispatchReceiver = irGetObject(metroSymbols.resourceAcquisitions!!),
+            callee = metroSymbols.resourceAcquisitionsPrefetching!!,
+            args = listOf(expression, irVararg(anySuspendProviderType(), waits)),
+            typeArgs = listOf(binding.typeKey.type),
+            typeHint = expression.type,
+          )
+
+        // A binding that waits for a resource is a suspend binding, so it has no plain provider.
+        AccessType.PROVIDER -> expression
+      }
+    }
+
+  context(scope: IrBuilderWithScope)
+  private fun generateBindingExpression(
+    binding: IrBinding,
+    contextualTypeKey: IrContextualTypeKey,
+    accessType: AccessType,
+    fieldInitKey: IrTypeKey?,
+    bindingKind: String,
+  ): IrExpression =
+    with(scope) {
       return when (binding) {
         is ConstructorInjected ->
           generateConstructorInjectedCode(
@@ -364,34 +407,13 @@ private constructor(
           typeHint = binding.typeKey.type,
         )
 
-      val acquireAll = metroSymbols.resourceAcquisitionsAcquireAll
-      val waits =
-        if (options.concurrentResourceAcquisition && acquireAll != null) {
-          resourceAcquisitionWaits(binding, bindingGraph)
-        } else {
-          emptyList()
-        }
-
-      // A single wait gains nothing from running concurrently, so it's acquired in place.
+      val waits = resourceWaitProviders(binding, fieldInitKey)
       val acquisition =
-        if (waits.size < 2) {
+        if (waits == null) {
           acquire
         } else {
-          val providers = waits.map { wait ->
-            generateBindingCode(
-              bindingGraph.requireBinding(wait.typeKey),
-              wait.wrapInSuspendProvider(),
-              AccessType.SUSPEND_PROVIDER,
-              fieldInitKey,
-            )
-          }
-          val suspendProviderType = metroSymbols.metroSuspendProvider.typeWith(irBuiltIns.anyNType)
           irBlock(resultType = binding.typeKey.type) {
-            +irInvoke(
-              dispatchReceiver = irGetObject(metroSymbols.resourceAcquisitions!!),
-              callee = acquireAll!!,
-              args = listOf(irVararg(suspendProviderType, providers)),
-            )
+            +acquireResources(waits)
             +acquire
           }
         }
@@ -404,6 +426,57 @@ private constructor(
         bindingKind = bindingKind,
       )
     }
+
+  /**
+   * Returns the suspend providers of the resources that [binding] waits for when it's created, or
+   * null if it waits for fewer than two. A single wait gains nothing from running concurrently, so
+   * the binding's own dependency resolution acquires it in place.
+   */
+  context(scope: IrBuilderWithScope)
+  private fun resourceWaitProviders(
+    binding: IrBinding,
+    fieldInitKey: IrTypeKey?,
+  ): List<IrExpression>? {
+    val canAcquireConcurrently =
+      options.concurrentResourceAcquisition && metroSymbols.resourceAcquisitions != null
+    if (!canAcquireConcurrently) {
+      return null
+    }
+
+    val waits =
+      resourceWaitsCache.getOrPut(binding.typeKey) {
+        if (bindingGraph.isTransitivelySuspend(binding.typeKey)) {
+          resourceAcquisitionWaits(binding, bindingGraph)
+        } else {
+          emptyList()
+        }
+      }
+    if (waits.size < 2) {
+      return null
+    }
+
+    return waits.map { wait ->
+      generateBindingCode(
+        bindingGraph.requireBinding(wait.typeKey),
+        wait.wrapInSuspendProvider(),
+        AccessType.SUSPEND_PROVIDER,
+        fieldInitKey,
+      )
+    }
+  }
+
+  context(scope: IrBuilderWithScope)
+  private fun acquireResources(waits: List<IrExpression>): IrExpression =
+    with(scope) {
+      irInvoke(
+        dispatchReceiver = irGetObject(metroSymbols.resourceAcquisitions!!),
+        callee = metroSymbols.resourceAcquisitionsAcquireAll!!,
+        args = listOf(irVararg(anySuspendProviderType(), waits)),
+      )
+    }
+
+  private fun anySuspendProviderType(): IrType =
+    metroSymbols.metroSuspendProvider.typeWith(irBuiltIns.anyNType)
 
   context(scope: IrBuilderWithScope)
   private fun generateConstructorInjectedCode(
