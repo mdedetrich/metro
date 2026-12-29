@@ -158,6 +158,12 @@ internal fun Project.metroCompilerPluginOptions(
     add(metroOption(MetroOption.ENABLE_FUNCTION_PROVIDERS, extension.enableFunctionProviders))
     add(metroOption(MetroOption.ENABLE_SUSPEND_PROVIDERS, extension.enableSuspendProviders))
     addCustomOption(MetroOption.RESOURCE_TYPES, extension.resourceTypes)
+    add(
+      metroOption(
+        MetroOption.CONCURRENT_RESOURCE_ACQUISITION,
+        extension.concurrentResourceAcquisition,
+      ),
+    )
     add(metroOption(MetroOption.ENABLE_DERIVED_BINDINGS, extension.enableDerivedBindings))
     add(metroOption(MetroOption.DESUGARED_PROVIDER_SEVERITY, extension.desugaredProviderSeverity))
     add(

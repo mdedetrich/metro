@@ -403,6 +403,14 @@ internal class Symbols(
     suspendDoubleCheckCompanionObject?.requireSimpleFunction("lazy")
   }
 
+  // Null without the runtime-coroutines artifact.
+  val resourceAcquisitions: IrClassSymbol? by irLazy {
+    builtinsFinder.findClass(MetroClassIds.resourceAcquisitions)
+  }
+  val resourceAcquisitionsAcquireAll by irLazy {
+    resourceAcquisitions?.requireSimpleFunction("acquireAll")
+  }
+
   private val metroDelegateFactory: IrClassSymbol by irLazy {
     builtinsFinder.findClass(
       ClassId(FqNames.metroRuntimeInternalPackage, "DelegateFactory".asName()),

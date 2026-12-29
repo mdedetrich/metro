@@ -30,6 +30,7 @@ import dev.zacsweers.metro.compiler.ir.graph.generatedGraphExtensionData
 import dev.zacsweers.metro.compiler.ir.graph.irInitializedGraph
 import dev.zacsweers.metro.compiler.ir.graph.needsLifecycleInit
 import dev.zacsweers.metro.compiler.ir.graph.providerValueType
+import dev.zacsweers.metro.compiler.ir.graph.resourceAcquisitionWaits
 import dev.zacsweers.metro.compiler.ir.irInvoke
 import dev.zacsweers.metro.compiler.ir.irLazy
 import dev.zacsweers.metro.compiler.ir.lookupClass
@@ -44,6 +45,7 @@ import dev.zacsweers.metro.compiler.ir.requireSimpleType
 import dev.zacsweers.metro.compiler.ir.toIrType
 import dev.zacsweers.metro.compiler.ir.trackFunctionCall
 import dev.zacsweers.metro.compiler.ir.typeAsProviderArgument
+import dev.zacsweers.metro.compiler.ir.wrapInSuspendProvider
 import dev.zacsweers.metro.compiler.letIf
 import dev.zacsweers.metro.compiler.reportCompilerBug
 import dev.zacsweers.metro.compiler.tracing.TraceScope
@@ -52,6 +54,7 @@ import org.jetbrains.kotlin.ir.builders.irBlock
 import org.jetbrains.kotlin.ir.builders.irCallConstructor
 import org.jetbrains.kotlin.ir.builders.irGet
 import org.jetbrains.kotlin.ir.builders.irGetObject
+import org.jetbrains.kotlin.ir.builders.irVararg
 import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrFunction
 import org.jetbrains.kotlin.ir.declarations.IrProperty
@@ -322,6 +325,16 @@ private constructor(
    * Invoking the resource with its scope is what Arrow's `bind()` does, so the scope registers the
    * resource's release. The call suspends, so the binding is a suspend binding. The graph wraps it
    * in its usual scoped suspend provider, which acquires the resource once on first request.
+   *
+   * With concurrent acquisition, a resource that waits for two or more other resources requests
+   * them concurrently first:
+   * ```kotlin
+   * ResourceAcquisitions.acquireAll(databaseProvider, cacheProvider)
+   * server(database, cache).invoke(scope)
+   * ```
+   *
+   * Those providers are scoped, so resolving `server`'s dependencies afterwards reads the values
+   * they cached.
    */
   context(scope: IrBuilderWithScope)
   private fun generateResourceCode(
@@ -343,20 +356,53 @@ private constructor(
         generateBindingCode(scopeBinding, binding.scopeKey, AccessType.INSTANCE, fieldInitKey)
       val invoke =
         irBuiltIns.suspendFunctionN(1).functions.single { it.name.asString() == "invoke" }
-
-      irInvoke(
+      val acquire =
+        irInvoke(
           callee = invoke.symbol,
           dispatchReceiver = resource,
           args = listOf(resourceScope),
           typeHint = binding.typeKey.type,
         )
-        .toTargetType(
-          actual = AccessType.INSTANCE,
-          contextualTypeKey = contextualTypeKey,
-          // Each provider call must acquire again. Scoping wraps this in a single-flight cache.
-          useInstanceFactory = false,
-          bindingKind = bindingKind,
-        )
+
+      val acquireAll = metroSymbols.resourceAcquisitionsAcquireAll
+      val waits =
+        if (options.concurrentResourceAcquisition && acquireAll != null) {
+          resourceAcquisitionWaits(binding, bindingGraph)
+        } else {
+          emptyList()
+        }
+
+      // A single wait gains nothing from running concurrently, so it's acquired in place.
+      val acquisition =
+        if (waits.size < 2) {
+          acquire
+        } else {
+          val providers = waits.map { wait ->
+            generateBindingCode(
+              bindingGraph.requireBinding(wait.typeKey),
+              wait.wrapInSuspendProvider(),
+              AccessType.SUSPEND_PROVIDER,
+              fieldInitKey,
+            )
+          }
+          val suspendProviderType = metroSymbols.metroSuspendProvider.typeWith(irBuiltIns.anyNType)
+          irBlock(resultType = binding.typeKey.type) {
+            +irInvoke(
+              dispatchReceiver = irGetObject(metroSymbols.resourceAcquisitions!!),
+              callee = acquireAll!!,
+              args = listOf(irVararg(suspendProviderType, providers)),
+            )
+            +acquire
+          }
+        }
+
+      acquisition.toTargetType(
+        actual = AccessType.INSTANCE,
+        contextualTypeKey = contextualTypeKey,
+        // Each provider call must acquire again. Scoping wraps this in a single-flight cache.
+        useInstanceFactory = false,
+        bindingKind = bindingKind,
+      )
     }
 
   context(scope: IrBuilderWithScope)

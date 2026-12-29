@@ -159,6 +159,8 @@ object MetroDirectives : SimpleDirectivesContainer() {
     valueDirective("Class IDs of resource type aliases, like `test/Resource`.") {
       ClassId.fromString(it, false)
     }
+  val CONCURRENT_RESOURCE_ACQUISITION by
+    valueDirective("Whether resource dependencies are acquired concurrently.") { it.toBoolean() }
   val WITH_RUNTIME_COROUTINES by
     directive("Add Metro's runtime-coroutines artifact when suspend providers are disabled.")
   val WITHOUT_RUNTIME_COROUTINES by

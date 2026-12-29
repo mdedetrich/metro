@@ -60,6 +60,31 @@ Because acquiring a resource suspends, the usual [suspend rules](coroutines.md#h
 
 If acquiring a resource fails, the request fails with that error. The scope still holds the releases of the resources that were acquired before the failure, so it releases them when it ends. A later request tries again.
 
+## Concurrent acquisition
+
+When a resource is first requested, Metro acquires the resources it depends on concurrently, then the resource itself. Each of those does the same for its own dependencies. A resource that several others depend on is acquired once, because resource bindings are scoped.
+
+```kotlin
+@Provides
+@SingleIn(AppScope::class)
+fun server(database: Database, cache: Cache): Resource<Server> =
+  resource({ Server(database, cache) }) { server, _ -> server.stop() }
+```
+
+The first request for `Server` acquires `Database` and `Cache` at the same time. `Server` is acquired once both finish, so the scope still releases it first. The order between `Database` and `Cache` isn't fixed.
+
+Metro follows plain requests through other bindings, so a resource that a dependency's constructor needs counts too. It doesn't follow deferred requests such as `SuspendLazy<T>` or `suspend () -> T`, because those aren't awaited while the provider acquires.
+
+If one acquisition fails, Metro cancels the others still running and the request fails with that error. The scope already holds the releases of everything that was acquired.
+
+The resource scope must accept concurrent use, which Arrow's `ResourceScope` does. To acquire resources one at a time in dependency order instead, disable concurrent acquisition:
+
+```kotlin
+metro {
+  concurrentResourceAcquisition.set(false)
+}
+```
+
 ## Rules
 
 - A resource binding must be scoped.

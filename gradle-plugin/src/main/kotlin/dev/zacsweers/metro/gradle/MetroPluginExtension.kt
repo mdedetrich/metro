@@ -494,6 +494,17 @@ constructor(
   public val resourceTypes: SetProperty<String> = objects.setProperty(String::class.java)
 
   /**
+   * Acquires the resources a resource binding depends on concurrently when it's first requested.
+   * Each of those does the same for its own dependencies. The resource scope must accept concurrent
+   * use, which Arrow's `ResourceScope` does.
+   *
+   * Enabled by default. Disable it to acquire resources one at a time in dependency order.
+   */
+  @ExperimentalMetroGradleApi
+  public val concurrentResourceAcquisition: Property<Boolean> =
+    objects.booleanProperty("metro.concurrentResourceAcquisition", true)
+
+  /**
    * Enables experimental derived bindings. These allow type parameters on `@Provides` and `@Binds`
    * functions. Metro resolves them for each requested key.
    *

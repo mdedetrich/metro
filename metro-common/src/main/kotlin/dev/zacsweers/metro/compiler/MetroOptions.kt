@@ -111,6 +111,8 @@ public object MetroClassIds {
   public val suspendProvider: ClassId = metroRuntimePackage.classId("SuspendProvider")
   public val suspendLazy: ClassId = metroRuntimePackage.classId("SuspendLazy")
   public val suspendDoubleCheck: ClassId = metroRuntimeInternalPackage.classId("SuspendDoubleCheck")
+  public val resourceAcquisitions: ClassId =
+    metroRuntimeInternalPackage.classId("ResourceAcquisitions")
   public val includes: ClassId = metroRuntimePackage.classId("Includes")
   public val metroContribution: ClassId = metroRuntimeInternalPackage.classId("MetroContribution")
   public val multibindingElement: ClassId =
@@ -1122,6 +1124,17 @@ public enum class MetroOption(public val raw: RawMetroOption<*>) {
       valueMapper = { it.splitToSequence(':').mapToSet { ClassId.fromString(it, false) } },
     ),
   ),
+  CONCURRENT_RESOURCE_ACQUISITION(
+    RawMetroOption.boolean(
+      name = "concurrent-resource-acquisition",
+      defaultValue = true,
+      valueDescription = "<true | false>",
+      description =
+        "Acquire the resources a resource binding depends on concurrently when it's first requested.",
+      required = false,
+      allowMultipleOccurrences = false,
+    ),
+  ),
   ENABLE_DERIVED_BINDINGS(
     RawMetroOption.boolean(
       name = "enable-derived-bindings",
@@ -1470,6 +1483,8 @@ public class MetroOptions(
   public val enableSuspendProviders: Boolean =
     MetroOption.ENABLE_SUSPEND_PROVIDERS.raw.defaultValue.expectAs(),
   public val resourceTypes: Set<ClassId> = MetroOption.RESOURCE_TYPES.raw.defaultValue.expectAs(),
+  public val concurrentResourceAcquisition: Boolean =
+    MetroOption.CONCURRENT_RESOURCE_ACQUISITION.raw.defaultValue.expectAs(),
   public val enableDerivedBindings: Boolean =
     MetroOption.ENABLE_DERIVED_BINDINGS.raw.defaultValue.expectAs(),
   public val desugaredProviderSeverity: DiagnosticSeverity =
@@ -1900,6 +1915,7 @@ public class MetroOptions(
     public var enableFunctionProviders: Boolean = base.enableFunctionProviders
     public var enableSuspendProviders: Boolean = base.enableSuspendProviders
     public var resourceTypes: MutableSet<ClassId> = base.resourceTypes.toMutableSet()
+    public var concurrentResourceAcquisition: Boolean = base.concurrentResourceAcquisition
     public var enableDerivedBindings: Boolean = base.enableDerivedBindings
     public var desugaredProviderSeverity: DiagnosticSeverity = base.desugaredProviderSeverity
     public var enableKClassToClassInterop: Boolean = base.enableKClassToClassInterop
@@ -2286,6 +2302,8 @@ public class MetroOptions(
         MetroOption.ENABLE_FUNCTION_PROVIDERS -> enableFunctionProviders = value.expectAs()
         MetroOption.ENABLE_SUSPEND_PROVIDERS -> enableSuspendProviders = value.expectAs()
         MetroOption.RESOURCE_TYPES -> resourceTypes.addAll(value.expectAs<Set<ClassId>>())
+        MetroOption.CONCURRENT_RESOURCE_ACQUISITION ->
+          concurrentResourceAcquisition = value.expectAs()
         MetroOption.ENABLE_DERIVED_BINDINGS -> enableDerivedBindings = value.expectAs()
         MetroOption.DESUGARED_PROVIDER_SEVERITY ->
           desugaredProviderSeverity = value.diagnosticSeverity()
@@ -2393,6 +2411,7 @@ public class MetroOptions(
         enableFunctionProviders = enableFunctionProviders,
         enableSuspendProviders = enableSuspendProviders,
         resourceTypes = resourceTypes.toSet(),
+        concurrentResourceAcquisition = concurrentResourceAcquisition,
         enableDerivedBindings = enableDerivedBindings,
         desugaredProviderSeverity =
           if (enableFunctionProviders) {

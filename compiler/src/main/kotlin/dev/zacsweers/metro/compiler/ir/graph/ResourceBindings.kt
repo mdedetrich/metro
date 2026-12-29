@@ -165,3 +165,38 @@ internal fun firResourceAlias(function: IrSimpleFunction): String? {
   val alias = type.abbreviatedType?.classId ?: return null
   return alias.takeIf { type.classId == MetroIds.ClassIds.SuspendFunction1 }?.asString()
 }
+
+/**
+ * Returns the resource bindings that [resource]'s provider waits for when it's first requested.
+ *
+ * These are the resources its dependencies reach through plain requests, through any number of
+ * other bindings. The search stops at each resource, because that resource acquires its own
+ * dependencies the same way. It also stops at deferred requests, such as `SuspendLazy<T>`, because
+ * the provider doesn't await those while it acquires.
+ */
+internal fun resourceAcquisitionWaits(
+  resource: IrBinding.Resource,
+  bindingGraph: IrBindingGraph,
+): List<IrContextualTypeKey> {
+  val waits = mutableListOf<IrContextualTypeKey>()
+  val visited = mutableSetOf(resource.typeKey)
+  val pending = ArrayDeque(resource.provided.dependencies)
+  while (pending.isNotEmpty()) {
+    val request = pending.removeFirst()
+    val isNewPlainRequest = !request.isDeferrable && visited.add(request.typeKey)
+    if (!isNewPlainRequest) {
+      continue
+    }
+
+    when (val binding = bindingGraph.findBinding(request.typeKey)) {
+      is IrBinding.Resource -> waits += IrContextualTypeKey(request.typeKey)
+      // Neither creates the requested values while the provider acquires.
+      is IrBinding.AssistedFactory,
+      is IrBinding.GraphDependency,
+      null -> {}
+      else -> pending += binding.dependencies
+    }
+  }
+
+  return waits
+}
